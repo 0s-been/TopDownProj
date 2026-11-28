@@ -27,6 +27,11 @@ UE 5.8 C++ 소형 탑다운 게임 (MVP). 상세 기획·설계 결정과 그 �
   & "D:\Unreal\Epic Games\UE_5.8\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun -project="D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -noP4 -platform=Win64 -clientconfig=Shipping -build -cook -stage -pak -iostore -compressed -archive -archivedirectory="D:\Unrealrepos\TopDownProj\Build" -map=/Game/Maps/L_Baseline -unattended -utf8output
   ```
 - git 루트는 상위 폴더 `D:\Unrealrepos\TopDownProj`다.
+- 자동화 테스트 (에디터를 끈 상태, 코드를 바꾸면 빌드 후 실행). 로그는 `-Encoding UTF8`로 읽고 `Test Completed`로 검색한다. 테스트 월드 구성 시 주의점은 `Docs/TechnicalDesign.md`의 "자동화 테스트" 절에 있다:
+  ```
+  & "D:\Unreal\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -ExecCmds="Automation RunTests TopDown.; Quit" -unattended -nopause -nullrhi -nosplash -NoSound -log -abslog="<로그 경로>"
+  ```
+- PIE에서 MCP(SlateInspector `PressKey` 등)로 흉내 낸 키/마우스 입력은 게임 입력까지 전달되지 않는다. 로직 검증은 자동화 테스트로 한다.
 
 ## 코딩 규칙
 - 언리얼 접두사: `A`(Actor), `U`(UObject/Component), `F`(struct), `E`(enum), `I`(interface), `T`(template). 블루프린트 에셋은 `BP_`, 위젯은 `WBP_`, DataAsset은 `DA_`, 머티리얼은 `M_`/`MI_`, Niagara는 `NS_`, 사운드는 `MS_`(MetaSound)/`SW_`, 맵은 `L_`를 붙인다.
@@ -48,11 +53,12 @@ UE 5.8 C++ 소형 탑다운 게임 (MVP). 상세 기획·설계 결정과 그 �
 - `call_tool`을 호출할 때 `toolset_name`에는 전체 이름(예: `editor_toolset.toolsets.scene.SceneTools`)을 넣는다. `tool_name`에는 접두사 없이 짧은 이름(예: `find_actors`)을 넣는다.
 - MCP로 하는 일: C++ 클래스를 상속한 BP 생성, 레벨에 액터 배치, 프로퍼티 설정, 로그 확인
 - 에셋을 저장하거나 삭제하기 전에는 대상을 먼저 확인한다.
+- MCP `list_properties`에는 deprecated 프로퍼티도 함께 나온다. 값을 넣기 전에 엔진 헤더에서 `UE_DEPRECATED`인지 확인한다. 예: IMC는 `mappings`(5.7 deprecated)가 아니라 `defaultKeyMappings.mappings`에 넣어야 런타임에 적용된다.
 
 ## 문서 (`Docs/`, Markdown)
 GDD, 기술 설계서, 시스템별 문서, 소스 레퍼런스, 용량 리포트(`Docs/SizeReport.md`), 빌드/패키징 가이드, 개발 일지
 
 ## 진행 단계
-0. 프로젝트 셋업, MCP, 용량 기준선 측정, CLAUDE.md ← 현재
-1. C++ 핵심 구조 (HealthComponent, 캐릭터 베이스, GameMode, DamageType)
-2. 플레이어 → 3. 적 2종과 AI → 4. 회복 아이템 → 5. UI → 6. 사운드/이펙트 → 7. 폴리싱/최종 패키징 → 8. 문서 마무리
+0. 프로젝트 셋업, MCP, 용량 기준선 측정, CLAUDE.md ✅
+1. C++ 핵심 구조 (HealthComponent, 캐릭터 베이스, GameMode, DamageType) ✅
+2. 플레이어 ✅ → 3. 적 2종과 AI ← 다음 → 4. 회복 아이템 → 5. UI → 6. 사운드/이펙트 → 7. 폴리싱/최종 패키징 → 8. 문서 마무리
