@@ -19,7 +19,9 @@ UE 5.8 C++ 소형 탑다운 게임 (MVP). 상세 기획·설계 결정과 그 �
   & "D:\Unreal\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" TopDownUEProjEditor Win64 Development -Project="D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -WaitMutex
   ```
 - 헤더를 바꾸거나 `UCLASS`/`UPROPERTY`/`UFUNCTION`을 추가했다면 Live Coding을 쓰지 않는다. 사용자에게 에디터를 꺼 달라고 요청한 뒤 전체 빌드를 한다. Live Coding은 리플렉션 변경을 제대로 반영하지 못하기 때문이다.
+- 빌드 출력은 파이프로 필터링하지 말고 `*> 로그파일`로 전부 저장한 뒤 `error|warning|Result:`로 검색한다. 에러 원문은 UBT의 `Log.txt`에 남지 않는다.
 - 빌드가 실패하면 에러 원문을 보여주고 원인을 설명한다.
+- 헤더는 모듈 루트 기준 경로로 include한다 (예: `#include "Combat/HealthComponent.h"`). `Build.cs`의 `PublicIncludePaths.Add(ModuleDirectory)`가 이 경로를 가능하게 한다.
 - Shipping 패키징 (에디터를 끈 상태, 약 11분 걸림). 출력은 `D:\Unrealrepos\TopDownProj\Build`(git 제외). 측정 결과는 `Docs/SizeReport.md`에 기록한다:
   ```
   & "D:\Unreal\Epic Games\UE_5.8\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun -project="D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -noP4 -platform=Win64 -clientconfig=Shipping -build -cook -stage -pak -iostore -compressed -archive -archivedirectory="D:\Unrealrepos\TopDownProj\Build" -map=/Game/Maps/L_Baseline -unattended -utf8output

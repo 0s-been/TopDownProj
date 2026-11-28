@@ -7,7 +7,11 @@ public class TopDownUEProj : ModuleRules
 	public TopDownUEProj(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-	
+
+		// 기능별 폴더(Character/, Combat/ 등)의 헤더를 모듈 루트 기준 경로로 include하기 위해 추가
+		// 예: #include "Combat/HealthComponent.h"
+		PublicIncludePaths.Add(ModuleDirectory);
+
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" });
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
