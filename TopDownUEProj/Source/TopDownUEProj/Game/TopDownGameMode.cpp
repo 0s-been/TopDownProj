@@ -4,6 +4,7 @@
 #include "Combat/HealthComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Enemy/EnemyBase.h"
+#include "Item/HealthPickup.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "Game/TopDownGameState.h"
@@ -192,13 +193,40 @@ void ATopDownGameMode::HandleEnemyDeath(UHealthComponent* HealthComponent, ACont
 	AliveEnemyCount = FMath::Max(0, AliveEnemyCount - 1);
 
 	// 플레이어가 죽인 경우만 처치로 센다
-	if (Killer && Killer->IsPlayerController())
+	if (!Killer || !Killer->IsPlayerController())
 	{
-		if (ATopDownGameState* State = GetTopDownGameState())
-		{
-			State->AddKill();
-		}
+		return;
 	}
+
+	ATopDownGameState* State = GetTopDownGameState();
+	if (State)
+	{
+		State->AddKill();
+	}
+
+	// 처치 보상: 확률로 회복 아이템을 떨어뜨린다. 게임 오버 뒤에는 떨어뜨리지 않는다.
+	const AActor* DeadEnemy = HealthComponent ? HealthComponent->GetOwner() : nullptr;
+	const bool bGameOver = State && State->IsGameOver();
+	if (DeadEnemy && !bGameOver && PickupDropChance > 0.f && FMath::FRand() < PickupDropChance)
+	{
+		SpawnHealthPickupAt(DeadEnemy->GetActorLocation());
+	}
+}
+
+AHealthPickup* ATopDownGameMode::SpawnHealthPickupAt(const FVector& Location)
+{
+	if (!HealthPickupClass)
+	{
+		UE_LOG(LogTopDown, Warning, TEXT("회복 아이템 클래스가 지정되지 않았습니다 (BP_TopDownGameMode의 HealthPickupClass)."));
+		return nullptr;
+	}
+
+	FActorSpawnParameters Params;
+	// 적이 죽은 자리라 다른 적과 겹칠 수 있다. 트리거뿐이라 겹쳐도 문제없으므로 항상 생성한다.
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AHealthPickup* Pickup = GetWorld()->SpawnActor<AHealthPickup>(HealthPickupClass, Location, FRotator::ZeroRotator, Params);
+	UE_LOG(LogTopDown, Log, TEXT("회복 아이템 드롭: %s at %s"), *GetNameSafe(Pickup), *Location.ToCompactString());
+	return Pickup;
 }
 
 void ATopDownGameMode::RestartGame()

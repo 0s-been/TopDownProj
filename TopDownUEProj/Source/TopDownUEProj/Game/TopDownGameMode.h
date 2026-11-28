@@ -5,6 +5,7 @@
 #include "TopDownGameMode.generated.h"
 
 class AEnemyBase;
+class AHealthPickup;
 class ATopDownGameState;
 class UHealthComponent;
 
@@ -64,6 +65,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Spawn")
 	int32 GetAliveEnemyCount() const { return AliveEnemyCount; }
 
+	// 회복 아이템을 Location에 만든다. 확률 판정 없이 바로 만든다(확률은 HandleEnemyDeath에서 본다).
+	UFUNCTION(BlueprintCallable, Category = "Pickup")
+	AHealthPickup* SpawnHealthPickupAt(const FVector& Location);
+
 protected:
 	virtual void StartPlay() override;
 
@@ -91,6 +96,16 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Spawn", meta = (ClampMin = "0", Units = "cm"))
 	float SpawnRadiusMax = 1300.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Pickup")
+	TSubclassOf<AHealthPickup> HealthPickupClass;
+
+	/**
+	 * 플레이어가 적을 처치했을 때 회복 아이템이 떨어질 확률(0~1).
+	 * 처치의 보상으로 회복을 주면, 체력이 낮을 때 도망치기보다 싸우게 만드는 압력이 된다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Pickup", meta = (ClampMin = "0", ClampMax = "1"))
+	float PickupDropChance = 0.15f;
 
 private:
 	// 타이머 콜백: 플레이어 위치 주변에 한 마리 스폰을 시도한다.
