@@ -32,6 +32,9 @@ UE 5.8 C++ 소형 탑다운 게임 (MVP). 상세 기획·설계 결정과 그 �
   & "D:\Unreal\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -ExecCmds="Automation RunTests TopDown.; Quit" -unattended -nopause -nullrhi -nosplash -NoSound -log -abslog="<로그 경로>"
   ```
 - PIE에서 MCP(SlateInspector `PressKey` 등)로 흉내 낸 키/마우스 입력은 게임 입력까지 전달되지 않는다. 로직 검증은 자동화 테스트로 한다.
+- `-ExecCmds`에 여러 명령을 `;`로 이어 붙이지 않는다. 앞 명령(예: `Log ...`)이 뒤를 전부 인자로 먹어서 테스트도 `Quit`도 실행되지 않고 무한 대기한다. 로그 상세도는 `-LogCmds="LogTopDown Verbose"`로 따로 넘긴다. 헤드리스 실행에는 항상 timeout을 건다.
+- 게임 로그 카테고리는 `LogTopDown`이다 (`TopDownUEProj.h`). `LogTemp`는 쓰지 않는다.
+- PIE에서 에디터 창이 백그라운드이면 초당 3프레임으로 제한된다("max tick rate 3"). MCP로 PIE를 관찰할 때는 시간이 느리게 흐르는 것을 감안한다.
 
 ## 코딩 규칙
 - 언리얼 접두사: `A`(Actor), `U`(UObject/Component), `F`(struct), `E`(enum), `I`(interface), `T`(template). 블루프린트 에셋은 `BP_`, 위젯은 `WBP_`, DataAsset은 `DA_`, 머티리얼은 `M_`/`MI_`, Niagara는 `NS_`, 사운드는 `MS_`(MetaSound)/`SW_`, 맵은 `L_`를 붙인다.
@@ -61,4 +64,4 @@ GDD, 기술 설계서, 시스템별 문서, 소스 레퍼런스, 용량 리포�
 ## 진행 단계
 0. 프로젝트 셋업, MCP, 용량 기준선 측정, CLAUDE.md ✅
 1. C++ 핵심 구조 (HealthComponent, 캐릭터 베이스, GameMode, DamageType) ✅
-2. 플레이어 ✅ → 3. 적 2종과 AI ← 다음 → 4. 회복 아이템 → 5. UI → 6. 사운드/이펙트 → 7. 폴리싱/최종 패키징 → 8. 문서 마무리
+2. 플레이어 ✅ → 3. 적 2종과 AI ✅ → 4. 회복 아이템 ← 다음 → 4. 회복 아이템 → 5. UI → 6. 사운드/이펙트 → 7. 폴리싱/최종 패키징 → 8. 문서 마무리

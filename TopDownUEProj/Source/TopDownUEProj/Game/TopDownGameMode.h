@@ -4,11 +4,31 @@
 #include "GameFramework/GameModeBase.h"
 #include "TopDownGameMode.generated.h"
 
+class AEnemyBase;
 class ATopDownGameState;
 class UHealthComponent;
 
+// 스폰 테이블 한 줄: 어떤 적을 어떤 비율로 낼지
+USTRUCT(BlueprintType)
+struct FEnemySpawnEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Spawn")
+	TSubclassOf<AEnemyBase> EnemyClass;
+
+	// 상대 비율. 근거리 3, 원거리 1이면 4마리 중 3마리꼴로 근거리가 나온다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Spawn", meta = (ClampMin = "0"))
+	float Weight = 1.f;
+};
+
 /**
- * 게임 규칙을 담당한다: 처치 판정, 게임 오버 판정, 재시작. 적 스폰은 3단계에서 추가한다.
+ * 게임 규칙을 담당한다: 적 스폰, 처치 판정, 게임 오버 판정, 재시작.
+ *
+ * - 스폰: 일정 간격으로, 플레이어 주변 원형 띠(SpawnRadiusMin~Max) 안의 무작위 지점에 적을 낸다.
+ *   화면 밖에서 걸어 들어오게 하려고 최소 거리를 둔다. 동시에 살아 있는 적 수는 MaxAliveEnemies로 제한한다.
+ *   스폰 지점 아래에 바닥이 있는지 라인 트레이스로 확인한다. 아레나 밖에 생겨서 떨어지지 않게 하기 위해서다.
+ *   웨이브 시스템은 MVP 범위 밖이라 넣지 않는다.
  *
  * - 플레이어와 적의 HealthComponent에서 OnDeath를 직접 구독한다.
  *   캐릭터가 GameMode를 찾아서 "나 죽었어"라고 알리는 방식보다 결합이 적다.
@@ -34,11 +54,54 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Game")
 	void RestartGame();
 
+	/**
+	 * Center 주변 원형 띠에 적 한 마리를 스폰하고 등록한다. 타이머가 호출하며, 테스트에서도 직접 호출한다.
+	 * 최대 수에 도달했거나, 게임 오버이거나, 바닥이 있는 빈 자리를 찾지 못하면 nullptr을 반환한다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Spawn")
+	AEnemyBase* TrySpawnEnemyAround(const FVector& Center);
+
+	UFUNCTION(BlueprintPure, Category = "Spawn")
+	int32 GetAliveEnemyCount() const { return AliveEnemyCount; }
+
 protected:
+	virtual void StartPlay() override;
+
 	// 플레이어 폰이 생성될 때마다 엔진이 호출한다. 여기서 플레이어의 사망을 구독한다.
 	virtual void SetPlayerDefaults(APawn* PlayerPawn) override;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn")
+	TArray<FEnemySpawnEntry> EnemySpawnTable;
+
+	// false면 자동 스폰을 하지 않는다 (테스트 맵에서 더미만 두고 싶을 때)
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn")
+	bool bAutoSpawnEnemies = true;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn", meta = (ClampMin = "0", Units = "s"))
+	float FirstSpawnDelay = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn", meta = (ClampMin = "0.1", Units = "s"))
+	float SpawnInterval = 2.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn", meta = (ClampMin = "1"))
+	int32 MaxAliveEnemies = 12;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float SpawnRadiusMin = 900.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Spawn", meta = (ClampMin = "0", Units = "cm"))
+	float SpawnRadiusMax = 1300.f;
+
 private:
+	// 타이머 콜백: 플레이어 위치 주변에 한 마리 스폰을 시도한다.
+	void HandleSpawnTimer();
+
+	// 비율에 따라 적 클래스를 하나 고른다.
+	TSubclassOf<AEnemyBase> PickEnemyClass() const;
+
+	FTimerHandle SpawnTimer;
+	int32 AliveEnemyCount = 0;
+
 	UFUNCTION()
 	void HandlePlayerDeath(UHealthComponent* HealthComponent, AController* Killer);
 

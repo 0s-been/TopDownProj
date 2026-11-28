@@ -89,6 +89,59 @@
 - **디버그 표시** `bDrawDebugAttacks`: 이펙트가 없는 동안 판정 범위와 탄 궤적을 화면에 그린다. Shipping에서는 컴파일되지 않는다.
 - **메시 컴포넌트는 `NoCollision`이다.** 충돌은 캡슐만 담당한다. 메시에 충돌이 있으면 이동과 공격 판정을 방해한다.
 
+## 3단계: 적 2종 + AI + 스폰
+
+### 클래스와 에셋
+| 이름 | 위치 | 역할 |
+|---|---|---|
+| `UEnemyData` | `Enemy/` | 적 종류별 수치 DataAsset. `AttackType`(Melee/Ranged)으로 공격 방식을 구분 |
+| `AEnemyBase` | `Enemy/` | 공통 적. 데이터 적용, 공격 준비 → 판정 → 쿨다운, 사망 시 AI 해제 후 0.5초 뒤 제거. Abstract |
+| `AEnemyAIController` | `Enemy/` | 대기/추적/공격 상태 머신. 항상 플레이어에게 포커스 |
+| `AProjectile` | `Combat/` | 원거리 적의 탄. Pawn과 Overlap, WorldStatic과 Block. 플레이어 폰만 맞음 |
+| `ATopDownGameMode` (추가) | `Game/` | 스폰 테이블(비율), 간격, 최대 수, 원형 띠 스폰, 바닥 확인, 게임 오버 시 중지 |
+| `LogTopDown` | `TopDownUEProj.h` | 게임 전용 로그 카테고리 |
+| `DA_EnemyMelee`, `DA_EnemyRanged` | `Content/Enemy/` | 아래 수치표 |
+| `BP_EnemyMelee`(빨강), `BP_EnemyRanged`(보라) | `Content/Enemy/` | 외형(원통 + 정면 큐브, NoCollision)과 EnemyData 지정 |
+| `BP_EnemyProjectile`(주황) | `Content/Combat/` | 탄 외형 |
+| `DT_EnemyMelee`, `DT_EnemyProjectile` | `Content/Combat/` | 맞을 때 타격감 (넉백 350/300, 쉐이크 1.0/0.8. 플레이어가 때릴 때보다 크게) |
+| `MI_Player/EnemyMelee/EnemyRanged/EnemyProjectile` | 각 폴더 | `BasicShapeMaterial`의 `Color`만 바꾼 인스턴스. 텍스처 없음 |
+| `L_Arena` | `Content/Maps/` | 8000×8000 바닥 + 벽 4개(Static). 플레이 테스트용 |
+
+### 적 수치 (초기값)
+| 항목 | 근거리 | 원거리 | 근거 |
+|---|---|---|---|
+| HP | 40 | 30 | 근거리는 근접 공격(20) 2대, 원거리는 산탄 한 번(최대 42)에 잡힘 |
+| 이동 속도 | 380 | 300 | 플레이어(600)보다 느려야 도망치며 싸울 수 있음 |
+| 사거리 | 150 | 800 | |
+| 데미지 | 10 | 8 | 플레이어 HP 100 기준 10번 안팎 |
+| 준비 시간 | 0.45초 | 0.6초 | 보고 대시로 피할 수 있는 시간 (텔레그래프) |
+| 쿨다운 | 1.2초 | 2.0초 | |
+| 탄 속도 | - | 900 | 플레이어 걷기 속도의 1.5배. 옆으로 피할 수 있음 |
+| 스폰 | 비율 3 | 비율 1 | 2초 간격, 최대 12마리, 플레이어 주변 900~1300cm |
+
+### 설계 판단과 이유 (HANDOFF에서 바꾼 부분 포함)
+- **Behavior Tree 대신 C++ 상태 머신**으로 AI를 만들었다. 이 정도 행동(추적 → 공격)에는 BT가 과하다. MCP로는 BT 그래프를 만들 수 없고(조회만 가능), C++로 두면 `TickBehavior`를 직접 호출해서 테스트할 수 있다.
+- **길찾기(NavMesh) 없이 직진**한다. 장애물 없는 아레나라서 길찾기가 필요 없고, NavMesh 빌드와 관리 비용이 없다. 장애물을 넣으면 `MoveToActor`로 바꾼다.
+- **근거리/원거리를 파생 클래스가 아니라 DataAsset 값으로 구분**한다. "상속은 `ATopDownCharacterBase` 한 단계까지" 규칙 때문이다. 차이는 공격 처리 함수 하나뿐이다.
+- **역할 분담**: AI 컨트롤러는 "언제 무엇을 할지", `AEnemyBase`는 "공격을 어떻게 하는지"(판정, 쿨다운)를 가진다. 플레이어의 컨트롤러/캐릭터 분담과 같다.
+- **공격 진행은 "판정 시각"을 기록**하고 `UpdateAttack`에서 확인한다(타이머 미사용). 무적·쿨다운과 같은 방식이다. 판정은 준비 시간이 끝난 시점의 위치로 하므로, 그 사이 플레이어가 빠져나가면 빗나간다.
+- **회전**: AI가 플레이어에 포커스를 두고, `bUseControllerDesiredRotation` + `RotationRate 540`으로 부드럽게 돈다. 즉시 회전하면 뒤돌 때 뚝 끊긴다.
+- **적의 공격과 탄은 "플레이어가 조종하는 폰"(`IsPlayerControlled`)에만 데미지**를 준다. 적끼리는 서로 맞지 않는다. 플레이어 클래스를 직접 참조하지 않아서 결합이 적다.
+- **탄**: 플레이어가 보고 피해야 하므로 히트스캔이 아니라 실제 액터다. Pawn과는 Overlap이다(Block이면 다른 적 몸에 막혀 멈춘다). `SpawnActorDeferred`로 속도와 데미지를 먼저 넣고 BeginPlay를 실행한다. 수치는 `EnemyData` 한 곳에 모은다.
+  - `bInitialVelocityInLocalSpace = false`: 기본값(true)이면 엔진이 넣어 준 월드 속도를 로컬 기준으로 다시 회전시켜서 엉뚱한 방향으로 날아간다 (테스트가 잡은 버그).
+  - WorldStatic에만 막힌다. WorldDynamic을 막으면 탄끼리(둘 다 WorldDynamic) 서로 Block한다. 그래서 아레나 벽은 Static으로 둔다.
+- **스폰 바닥 확인은 WorldStatic + WorldDynamic**을 본다. 엔진 맵 템플릿의 바닥은 Movable(`BlockAllDynamic`)이라 WorldDynamic이다. 처음에 WorldStatic만 봐서 아레나에서 적이 하나도 안 나왔다. 테스트 바닥도 같은 설정으로 바꿨다.
+- 스폰 위치는 원형 띠다. 화면 밖에서 걸어 들어오게 하려고 최소 거리를 둔다. 벽을 바닥 바깥 가장자리에 둬서, 바닥 확인만으로 벽 너머 스폰을 막는다.
+- 웨이브 시스템은 MVP 범위 밖이라 넣지 않았다.
+
+### PIE 런타임 확인 (MCP로 관찰)
+입력 없이도 AI는 움직이므로 실제 게임 루프에서 확인했다.
+- 2초 간격 스폰, 바닥 `Floor_0` 위에 정상 생성
+- 근거리 적: 스폰 위치에서 플레이어 약 124cm(사거리 150 안)까지 접근 후 정지
+- 원거리 적: 약 776cm(사거리 800 안)에서 정지, 플레이어를 바라봄
+- 가만히 둔 플레이어 HP 0 → `bGameOver = true`, 스폰 중지, 처치 수 0(적이 죽인 것은 세지 않음)
+- 게임 코드 에러·경고 없음
+
 ## 자동화 테스트 (`Source/TopDownUEProj/Tests/`)
 - 실행 (에디터를 끈 상태):
   ```
@@ -111,5 +164,12 @@
 | `TopDown.Player.Dash` | 루트 모션(+X, 0.25초, Override, 속도 곡선), 곡선을 따로 적분한 예상 거리 600±5cm, 곡선이 음수 아님, 출발 직후 빠르고 끝부분 느림, 대시 상태 해제, 쿨다운 |
 | `TopDown.Game.KillCountAndGameOver` | 기본 GameMode/GameState 클래스, 플레이어 처치만 +1, 게임 오버 이후 처치 무시 |
 | `TopDown.Input.DefaultMappingContext` | IMC의 런타임 매핑(`DefaultKeyMappings`) 7개와 키→액션 연결, IA_Move가 Axis2D, 컨트롤러 BP의 입력 에셋 참조 |
+| `TopDown.Enemy.DataAndAutoPossess` | 두 적의 HP/속도가 데이터 값, AI 자동 빙의, 원거리는 탄 클래스 있음, DamageType 지정 |
+| `TopDown.Enemy.MeleeChaseWindupAttack` | 추적 입력 방향, 사거리 안 정지, 준비 시간 동안 무피해 → 판정, 쿨다운, 준비 중 빠져나가면 빗나감 |
+| `TopDown.Enemy.RangedProjectile` | 준비 후 탄 생성, 탄 방향·속도·데미지·Instigator, 쏜 적/다른 적은 통과, 플레이어만 맞고 탄 파괴 |
+| `TopDown.Enemy.IdleWhenNoTargetOrGameOver` | 플레이어 없음/게임 오버면 대기, 사망 시 AI 해제와 수명 설정 |
+| `TopDown.Game.EnemySpawning` | 바닥 없으면 거부, WorldDynamic 바닥 인식, 띠 안 스폰·바닥 위 높이, 최대 12, 사망 시 감소·처치 수, 게임 오버 시 중지 |
+
+- 공용 도우미(`FScopedTestWorld` 등)는 `Tests/TopDownTestHelpers.h`에 있다.
 
 - 입력 테스트를 추가한 이유: 처음에 IMC 매핑을 deprecated 배열 `Mappings`에 넣었다. 그래서 런타임 매핑이 0개였고, 플레이 테스트에서 회전 외의 입력이 모두 동작하지 않았다. 다른 테스트들은 행동 함수를 직접 호출하기 때문에 이 문제를 잡지 못했다.
