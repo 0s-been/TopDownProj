@@ -12,3 +12,8 @@ DerivedDataCache/
 *.VC.db
 *.opensdf
 *.sdf
+# 쿡할 때 생성되는 파일 열기 순서 로그
+Build/Windows/FileOpenOrder/
+
+# 개인 작업 폴더
+Content/Developers/

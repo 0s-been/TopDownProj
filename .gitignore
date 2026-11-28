@@ -1,0 +1,2 @@
+# 패키징 출력 폴더 (RunUAT -archivedirectory). 수백 MB라 커밋하지 않음
+/Build/

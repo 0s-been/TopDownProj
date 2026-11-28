@@ -1,0 +1,56 @@
+# CLAUDE.md — TopDownUEProj
+
+UE 5.8 C++ 소형 탑다운 게임 (MVP). 상세 기획·설계 결정과 그 이유는 `HANDOFF.md`가 기준 문서다. 이 파일은 작업할 때 매번 지켜야 할 규칙만 담는다.
+
+## 작업 규칙
+- 대화, 코드 주석, 문서는 **한국어**로 쓴다. 식별자와 기술 용어는 원문 그대로 둔다.
+- 기술적 결정을 내릴 때마다 **왜 그렇게 했는지** 함께 설명한다.
+- 사용자가 요청하지 않으면 다이어그램이나 시각 자료는 만들지 않는다.
+- **MVP 범위**를 지킨다. 설정, 저장, 보스, 상점, 버프, 웨이브, GAS는 넣지 않는다.
+- 패키징 용량 **500MB 이하**를 유지한다. 에셋이나 플러그인을 추가할 때는 용량 영향을 함께 말한다.
+- 단계가 끝날 때마다 `Docs/`의 관련 문서를 같이 갱신한다. 문서를 마지막에 몰아서 쓰지 않는다.
+
+## 경로와 빌드
+- 프로젝트: `D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject`
+- 엔진: `D:\Unreal\Epic Games\UE_5.8`
+- 게임 모듈: `TopDownUEProj` 하나만 둔다 (`Source/TopDownUEProj`).
+- 에디터 빌드:
+  ```
+  & "D:\Unreal\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" TopDownUEProjEditor Win64 Development -Project="D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -WaitMutex
+  ```
+- 헤더를 바꾸거나 `UCLASS`/`UPROPERTY`/`UFUNCTION`을 추가했다면 Live Coding을 쓰지 않는다. 사용자에게 에디터를 꺼 달라고 요청한 뒤 전체 빌드를 한다. Live Coding은 리플렉션 변경을 제대로 반영하지 못하기 때문이다.
+- 빌드가 실패하면 에러 원문을 보여주고 원인을 설명한다.
+- Shipping 패키징 (에디터를 끈 상태, 약 11분 걸림). 출력은 `D:\Unrealrepos\TopDownProj\Build`(git 제외). 측정 결과는 `Docs/SizeReport.md`에 기록한다:
+  ```
+  & "D:\Unreal\Epic Games\UE_5.8\Engine\Build\BatchFiles\RunUAT.bat" BuildCookRun -project="D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -noP4 -platform=Win64 -clientconfig=Shipping -build -cook -stage -pak -iostore -compressed -archive -archivedirectory="D:\Unrealrepos\TopDownProj\Build" -map=/Game/Maps/L_Baseline -unattended -utf8output
+  ```
+- git 루트는 상위 폴더 `D:\Unrealrepos\TopDownProj`다.
+
+## 코딩 규칙
+- 언리얼 접두사: `A`(Actor), `U`(UObject/Component), `F`(struct), `E`(enum), `I`(interface), `T`(template). 블루프린트 에셋은 `BP_`, 위젯은 `WBP_`, DataAsset은 `DA_`, 머티리얼은 `M_`/`MI_`, Niagara는 `NS_`, 사운드는 `MS_`(MetaSound)/`SW_`, 맵은 `L_`를 붙인다.
+- 폴더는 기능별로 나눈다: `Character/`, `Combat/`, `Enemy/`, `Item/`, `Game/`, `UI/`. C++ 소스와 `Content/` 둘 다 같은 기준을 쓴다.
+- UObject 참조는 `UPROPERTY()`로 잡는다. 그래야 GC가 참조를 추적한다. 약한 참조가 필요하면 `TWeakObjectPtr`를 쓴다.
+- 상속은 `ATopDownCharacterBase` 한 단계까지만 둔다. 나머지 기능은 `UActorComponent` 조합으로 만든다.
+- 피격은 `ApplyPointDamage` → `TakeDamage`로만 처리한다. `IDamageable` 같은 인터페이스는 만들지 않는다.
+- 상태 변화는 델리게이트로 알린다 (`OnHealthChanged`, `OnDeath`, `OnKillCountChanged`).
+- Onion 계층, 순수 C++ Domain 계층, DI 컨테이너, 다중 모듈은 쓰지 않는다. 이유는 HANDOFF.md 3-1에 있다.
+
+## C++ / BP 역할 구분
+- **C++**: 로직과 구조 (컴포넌트, 캐릭터, GameMode/GameState, PlayerController, AI, DamageType, ViewModel)
+- **BP / DataAsset**: 수치, 이펙트, 사운드, UI 레이아웃. 튜닝 값은 `EditDefaultsOnly`나 DataAsset으로 노출해서 코드를 고치지 않고도 조정할 수 있게 한다.
+- **UI**: MVVM (UMG Viewmodel). `UHUDViewModel`만 둔다. 위젯에는 로직을 넣지 않는다. 단, HP바 지연 감소 같은 화면 연출은 위젯에서 처리한다.
+- **사용자가 직접 하는 일**: UMG 레이아웃 마무리, 플레이 테스트와 손맛 조정
+
+## Unreal MCP 사용
+- 서버: `http://127.0.0.1:8000/mcp` (에디터가 켜져 있어야 함). 실험 기능이라 일부 툴은 동작하지 않을 수 있다.
+- `call_tool`을 호출할 때 `toolset_name`에는 전체 이름(예: `editor_toolset.toolsets.scene.SceneTools`)을 넣는다. `tool_name`에는 접두사 없이 짧은 이름(예: `find_actors`)을 넣는다.
+- MCP로 하는 일: C++ 클래스를 상속한 BP 생성, 레벨에 액터 배치, 프로퍼티 설정, 로그 확인
+- 에셋을 저장하거나 삭제하기 전에는 대상을 먼저 확인한다.
+
+## 문서 (`Docs/`, Markdown)
+GDD, 기술 설계서, 시스템별 문서, 소스 레퍼런스, 용량 리포트(`Docs/SizeReport.md`), 빌드/패키징 가이드, 개발 일지
+
+## 진행 단계
+0. 프로젝트 셋업, MCP, 용량 기준선 측정, CLAUDE.md ← 현재
+1. C++ 핵심 구조 (HealthComponent, 캐릭터 베이스, GameMode, DamageType)
+2. 플레이어 → 3. 적 2종과 AI → 4. 회복 아이템 → 5. UI → 6. 사운드/이펙트 → 7. 폴리싱/최종 패키징 → 8. 문서 마무리
