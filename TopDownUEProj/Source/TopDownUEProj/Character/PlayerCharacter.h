@@ -6,8 +6,11 @@
 
 class AAreaIndicator;
 class AMeshBurst;
+class ABladeTornado;
+class AShellCasing;
 class AShotgunBlast;
 class UAudioComponent;
+class UUltimateComponent;
 class UStaticMeshComponent;
 class UInstancedStaticMeshComponent;
 class AShotgunPellet;
@@ -142,6 +145,29 @@ public:
 
 	// 차징 루프음("우우웅")이 나오는 중인지
 	bool IsChargeHumActive() const { return bChargeHumActive; }
+
+	// 커서가 가리키는 바닥 지점 (컨트롤러가 매 프레임 넣는다). 캐릭터 방향은 이동 방향을 따르고, 커서는 필살기 방향에만 쓴다.
+	void SetCursorTarget(const FVector& WorldPoint) { CursorTarget = WorldPoint; bHasCursorTarget = true; }
+	bool GetCursorTarget(FVector& OutPoint) const { OutPoint = CursorTarget; return bHasCursorTarget; }
+
+	// 필살기(R): 게이지가 다 찼으면 커서 방향으로 시작한다
+	bool UseUltimate();
+	UUltimateComponent* GetUltimate() const { return Ultimate; }
+
+	// 검 축 위치 (필살기 별빛이 칼날로 모일 때 쓴다)
+	FVector GetWeaponPivotLocation() const;
+
+	// 대시 베기 데미지가 아직 나뉘어 들어가는 중인지, 몇 번째 틱까지 들어갔는지
+	bool IsDashSlashTicking() const { return DashSlashTickIndex < DashSlashTickCount; }
+	int32 GetDashSlashTickIndex() const { return DashSlashTickIndex; }
+	// 마지막 3타가 만든 칼날 용오름 (테스트용, 사라졌으면 null)
+	ABladeTornado* GetLastBladeTornado() const { return LastBladeTornado.Get(); }
+	// 마지막 발사의 탄피와 총구 위치 (테스트용)
+	AShellCasing* GetLastShellCasing() const { return LastShellCasing.Get(); }
+	FVector GetShotgunMuzzleLocation() const;
+	// 이번 대시 베기에서 적을 벤 틱 수 (이 틱들에만 "딕" 소리가 난다)
+	int32 GetDashSlashTicksWithHit() const { return DashSlashTicksWithHit; }
+	void UpdateDashSlashTicks();
 
 	// 달리기 자세: 이동 방향으로 몸이 기운 각도(도), 검을 끌고 있는 정도(0~1), 검 궤적 점 수, 칼끝 위치
 	float GetRunLeanAngle() const { return RunLean.Size(); }
@@ -301,6 +327,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Attack|Shotgun")
 	TSubclassOf<AShotgunPellet> PelletClass;
 
+	// 발사 때 총구에서 피어오르는 연기 (없으면 생략)
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|Shotgun|Effect")
+	TSubclassOf<AMeshBurst> MuzzleSmokeClass;
+
+	// 발사 때 총 옆으로 튀어나와 바닥에 떨어지는 탄피 (없으면 생략)
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|Shotgun|Effect")
+	TSubclassOf<AShellCasing> ShellCasingClass;
+
+	// 탄피가 튀어나가는 속도: 오른쪽, 위, 뒤 (캐릭터 기준, cm/s). 발마다 조금씩 흩는다.
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|Shotgun|Effect")
+	FVector ShellEjectVelocity = FVector(-120.f, 260.f, 420.f);
+
 	UPROPERTY(EditDefaultsOnly, Category = "Sound")
 	TObjectPtr<USoundBase> MeleeSound;
 
@@ -321,8 +359,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon|Trail", meta = (ClampMin = "0.02", Units = "s"))
 	float SwordTrailLifetime = 0.22f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Weapon|Trail", meta = (ClampMin = "1", Units = "cm"))
-	float SwordTrailSize = 30.f;
+	// 처음 큐브 크기 = 칼날 길이(SwordTipDistance) x 이 비율. 큐브는 칼끝에서 손잡이 쪽으로 자기 크기만큼 걸쳐 놓인다.
+	UPROPERTY(EditDefaultsOnly, Category = "Weapon|Trail", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float SwordTrailSizeRatio = 0.4f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Weapon|Trail", meta = (ClampMin = "0.5"))
 	float SwordTrailShrinkPower = 2.f;
@@ -353,6 +392,34 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Visual|Run", meta = (ClampMin = "0.02", Units = "s"))
 	float DragSparkInterval = 0.06f;
+
+	// 공격 뒤 이동 방향으로 다시 돌기 전까지 커서(공격) 방향을 유지하는 시간. 휘두르는 검·판정 방향이 공격 중에 틀어지지 않게.
+	UPROPERTY(EditDefaultsOnly, Category = "Visual|Run", meta = (ClampMin = "0", Units = "s"))
+	float AttackFacingHoldTime = 0.35f;
+
+	// 필살기 (게이지·진행·연출은 컴포넌트가 가진다)
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Components")
+	TObjectPtr<UUltimateComponent> Ultimate;
+
+	// ---- 대시 베기 (5틱) ----
+	// 판정 직사각형 배율 (대시 경로 길이 x 양옆 DashSlashHalfWidth 기준). 차징 첫 타 크기는 기준 값(배율 전)을 쓴다.
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|DashSlash", meta = (ClampMin = "0.1"))
+	float DashSlashRangeScale = 1.25f;
+
+	// DashSlashDamage를 이 횟수로 나눠 DashSlashTickDuration 동안 넣는다 (첫 틱은 즉시)
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|DashSlash", meta = (ClampMin = "1"))
+	int32 DashSlashTickCount = 5;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|DashSlash", meta = (ClampMin = "0.05", Units = "s"))
+	float DashSlashTickDuration = 0.5f;
+
+	// 틱마다 나는 짧은 "딕" (5번 이어져 "티디디딕")
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|DashSlash")
+	TObjectPtr<USoundBase> DashSlashTickSound;
+
+	// 대시 경로를 따라 바람을 가르는 선들 (바닥 직사각형 표시 대신)
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|DashSlash")
+	TSubclassOf<AMeshBurst> DashSlashLinesClass;
 
 	// 불타는 탄약 효과 중 반복 재생하는 장작 타는 소리 (루프 SoundWave)
 	UPROPERTY(EditDefaultsOnly, Category = "Sound")
@@ -402,6 +469,18 @@ protected:
 	// 3타 데미지 배율 (1·2타 대비)
 	UPROPERTY(EditDefaultsOnly, Category = "Attack|Combo", meta = (ClampMin = "0"))
 	float SpinDamageMultiplier = 2.f;
+
+	// 3타 회전 베기 뒤 칼날 용오름 (상승 기류 + 칼날 폭풍). 없으면 회전 베기만 한다.
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|Combo")
+	TSubclassOf<ABladeTornado> BladeTornadoClass;
+
+	// 용오름 반지름 = 회전 베기 반지름 x 이 배율
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|Combo", meta = (ClampMin = "0"))
+	float TornadoRadiusScale = 1.5f;
+
+	// 용오름 전체 데미지 = 회전 베기 데미지 x 이 배율 (5틱으로 나눠 들어간다)
+	UPROPERTY(EditDefaultsOnly, Category = "Attack|Combo", meta = (ClampMin = "0"))
+	float TornadoDamageScale = 1.f;
 
 	// 3타 뒤의 쿨타임. 마무리 뒤에 잠깐 틈을 둬서 콤보에 리듬을 준다.
 	UPROPERTY(EditDefaultsOnly, Category = "Attack|Combo", meta = (ClampMin = "0", Units = "s"))
@@ -691,6 +770,26 @@ private:
 	FVector PrevTrailPivot = FVector::ZeroVector;
 	double PrevTrailTime = 0.0;
 	bool bTrailHasPrev = false;
+
+	// 공격·스킬을 쓰는 순간 커서 쪽으로 몸을 돌리고, 잠시 그 방향을 유지한다(이동 방향 회전을 잠깐 끔)
+	void FaceCursorForAttack();
+	void UpdateFacingMode();
+	double AttackFacingUntil = -100.0;
+
+	// 커서, 필살기 검 위치 기준, 대시 관통, 대시 베기 틱
+	FVector CursorTarget = FVector::ZeroVector;
+	bool bHasCursorTarget = false;
+	FVector WeaponPivotBaseLocation = FVector::ZeroVector;
+	bool bDashPassThrough = false;
+	TArray<TWeakObjectPtr<AActor>> DashSlashTargets;
+	int32 DashSlashTickIndex = TNumericLimits<int32>::Max();
+	double DashSlashStartTime = 0.0;
+	int32 DashSlashTicksWithHit = 0;
+	TWeakObjectPtr<ABladeTornado> LastBladeTornado;
+	TWeakObjectPtr<AShellCasing> LastShellCasing;
+
+	// 발사 연출: 총구 연기 + 탄피
+	void SpawnShotgunEffects(const FVector& Forward);
 
 	FVector2D RunLean = FVector2D::ZeroVector;
 	float RunSpeedRatio = 0.f;

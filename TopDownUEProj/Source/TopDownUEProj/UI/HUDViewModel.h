@@ -40,6 +40,8 @@ public:
 	float GetDashCooldownRatio() const { return DashCooldownRatio; }
 	float GetShotgunCooldownRemaining() const { return ShotgunCooldownRemaining; }
 	float GetShotgunCooldownRatio() const { return ShotgunCooldownRatio; }
+	float GetUltimateRatio() const { return UltimateRatio; }
+	bool IsUltimateReady() const { return bUltimateReady; }
 
 private:
 	UFUNCTION()
@@ -75,6 +77,13 @@ private:
 
 	UPROPERTY(BlueprintReadOnly, FieldNotify, Category = "HUD", meta = (AllowPrivateAccess = "true"))
 	float ShotgunCooldownRatio = 0.f;
+
+	// 필살기 게이지 (0~1)와 사용 가능 여부
+	UPROPERTY(BlueprintReadOnly, FieldNotify, Category = "HUD", meta = (AllowPrivateAccess = "true"))
+	float UltimateRatio = 0.f;
+
+	UPROPERTY(BlueprintReadOnly, FieldNotify, Category = "HUD", meta = (AllowPrivateAccess = "true"))
+	bool bUltimateReady = false;
 
 	TWeakObjectPtr<UHealthComponent> BoundHealth;
 	TWeakObjectPtr<ATopDownGameState> BoundGameState;

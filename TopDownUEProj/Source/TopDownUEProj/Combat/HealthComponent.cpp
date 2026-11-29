@@ -61,6 +61,14 @@ bool UHealthComponent::IsInvincible() const
 	return World && World->GetTimeSeconds() < InvincibleUntilTime;
 }
 
+void UHealthComponent::GrantInvincibility(float Seconds)
+{
+	if (const UWorld* World = GetWorld())
+	{
+		InvincibleUntilTime = FMath::Max(InvincibleUntilTime, World->GetTimeSeconds() + Seconds);
+	}
+}
+
 void UHealthComponent::HandleTakePointDamage(AActor* DamagedActor, float Damage, AController* InstigatedBy,
 	FVector HitLocation, UPrimitiveComponent* FHitComponent, FName BoneName, FVector ShotFromDirection,
 	const UDamageType* DamageType, AActor* DamageCauser)

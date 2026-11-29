@@ -154,6 +154,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Attack|Brute|Slam", meta = (EditCondition = "AttackType == EEnemyAttackType::Brute"))
 	TSubclassOf<UDamageType> SlamDamageType;
 
+	// 플레이어가 처치했을 때 필살기 게이지에 더하는 점수 (필요 점수는 UUltimateComponent::ChargeRequired)
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Ultimate", meta = (ClampMin = "0"))
+	float UltimateCharge = 1.f;
+
 	// ---- 사망 연출 (GameMode가 한 곳에서 낸다) ----
 	// 몸이 터질 때 큐브 조각 색 (몸 기본색과 맞춘다)
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")

@@ -63,6 +63,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> DashAction;
 
+	// 필살기 (R)
+	UPROPERTY(EditDefaultsOnly, Category = "Input")
+	TObjectPtr<UInputAction> UltimateAction;
+
 	// 일시정지 토글. IA 에셋의 bTriggerWhenPaused를 켜 둬야 일시정지 중에도 다시 눌러 풀 수 있다.
 	UPROPERTY(EditDefaultsOnly, Category = "Input")
 	TObjectPtr<UInputAction> PauseAction;
@@ -76,13 +80,14 @@ private:
 	void OnMeleeReleased();
 	void OnShotgun();
 	void OnDash();
+	void OnUltimate();
 	void OnPause();
 
 	// GameState의 OnGameOver에 연결된다. 게임 오버 화면을 띄우고 입력을 UI로 바꾼다.
 	UFUNCTION()
 	void HandleGameOver();
 
-	// 커서가 가리키는 지점을 구해서 캐릭터가 그쪽을 보게 한다.
+	// 커서가 가리키는 바닥 지점을 구해서 캐릭터에 알려 준다 (필살기 방향).
 	void UpdateAim();
 
 	// 게임 중 입력 모드(마우스 캡처 첫 클릭을 소모하지 않음)로 되돌린다.

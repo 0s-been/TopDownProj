@@ -159,6 +159,10 @@ void ATopDownPlayerController::SetupInputComponent()
 	{
 		EnhancedInput->BindAction(DashAction, ETriggerEvent::Started, this, &ThisClass::OnDash);
 	}
+	if (UltimateAction)
+	{
+		EnhancedInput->BindAction(UltimateAction, ETriggerEvent::Started, this, &ThisClass::OnUltimate);
+	}
 	if (PauseAction)
 	{
 		// 일시정지 중에도 동작해야 풀 수 있다. Enhanced Input에서는 바인딩이 아니라 IA 에셋의 bTriggerWhenPaused로 정한다.
@@ -256,7 +260,16 @@ void ATopDownPlayerController::UpdateAim()
 		return;
 	}
 
-	PlayerCharacter->AimAt(RayOrigin + RayDirection * T);
+	// 캐릭터는 이동 방향을 보므로 커서 쪽으로 돌리지 않고, 지점만 알려 준다(필살기 방향).
+	PlayerCharacter->SetCursorTarget(RayOrigin + RayDirection * T);
+}
+
+void ATopDownPlayerController::OnUltimate()
+{
+	if (APlayerCharacter* PlayerCharacter = GetPlayerCharacter())
+	{
+		PlayerCharacter->UseUltimate();
+	}
 }
 
 APlayerCharacter* ATopDownPlayerController::GetPlayerCharacter() const

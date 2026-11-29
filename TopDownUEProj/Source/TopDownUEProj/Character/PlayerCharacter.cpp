@@ -2,6 +2,9 @@
 
 #include "Camera/CameraComponent.h"
 #include "Combat/AreaIndicator.h"
+#include "Combat/BladeTornado.h"
+#include "Combat/ShellCasing.h"
+#include "Character/UltimateComponent.h"
 #include "Combat/HitReactionComponent.h"
 #include "Combat/MeshBurst.h"
 #include "Combat/ShotgunBlast.h"
@@ -40,11 +43,15 @@ APlayerCharacter::APlayerCharacter()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = true;
 
-	// 회전은 AimAt에서 직접 정한다. 컨트롤러 회전이나 이동 방향 회전을 켜두면 조준 회전과 서로 덮어쓰게 된다.
+	// 캐릭터는 WASD로 움직이는 방향을 본다(피드백: 커서 쪽으로 도는 것을 뺌). 이동 방향으로 빠르게 돈다.
+	// 공격(콤보·차징·대시·샷건)은 바라보는 방향 = 마지막 이동 방향으로 나간다. 커서는 필살기 방향에만 쓴다.
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = false;
 	bUseControllerRotationRoll = false;
-	GetCharacterMovement()->bOrientRotationToMovement = false;
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+	GetCharacterMovement()->RotationRate = FRotator(0.f, 1440.f, 0.f);
+
+	Ultimate = CreateDefaultSubobject<UUltimateComponent>(TEXT("Ultimate"));
 
 	// 탑다운 고정 카메라. 캐릭터가 회전해도 카메라는 돌지 않도록 절대 회전을 쓴다.
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
@@ -196,6 +203,7 @@ void APlayerCharacter::BeginPlay()
 		SwordTipDistance = WeaponMesh->GetRelativeLocation().X + Box.Max.X * WeaponMesh->GetRelativeScale3D().X;
 	}
 	SwordTipDistance = FMath::Max(SwordTipDistance, 50.f);
+	WeaponPivotBaseLocation = WeaponPivot->GetRelativeLocation();
 	SwordTrail->SetWorldLocation(FVector::ZeroVector);
 	ApplyVisualPose();
 }
@@ -232,6 +240,11 @@ namespace
 
 float APlayerCharacter::GetWeaponPitch() const
 {
+	// 필살기 연출 중에는 검 자세를 필살기가 정한다 (옥스 자세, 찌르기)
+	if (Ultimate && Ultimate->OverridesWeaponPose())
+	{
+		return Ultimate->GetWeaponPitch();
+	}
 	const float SlamT = static_cast<float>(GetNow() - ChargedSlamTime);
 	if (SlamT >= 0.f && SlamT < SlamDownTime + SlamHoldTime + SlamReturnTime)
 	{
@@ -279,8 +292,17 @@ FVector APlayerCharacter::GetSwordTipLocation() const
 	return WeaponPivot->GetComponentLocation() + WeaponPivot->GetForwardVector() * SwordTipDistance;
 }
 
+FVector APlayerCharacter::GetWeaponPivotLocation() const
+{
+	return WeaponPivot->GetComponentLocation();
+}
+
 float APlayerCharacter::GetWeaponWorldYaw() const
 {
+	if (Ultimate && Ultimate->OverridesWeaponPose())
+	{
+		return Ultimate->GetWeaponWorldYaw();
+	}
 	const float ActorYaw = GetActorRotation().Yaw;
 	// 차징 중에는 검을 정면으로 들고, 내려찍는 동안은 찍은 방향에 고정한다
 	if (IsChargingMelee())
@@ -354,6 +376,8 @@ void APlayerCharacter::ApplyVisualPose()
 	VisualPivot->SetRelativeRotation(Lean * FRotator(RecoilBodyPitch * Recoil, 0.f, 0.f).Quaternion());
 	ShotgunPivot->SetRelativeRotation(FRotator((RecoilMuzzlePitch - RecoilBodyPitch) * Recoil, 0.f, 0.f));
 	WeaponPivot->SetWorldRotation(FRotator(GetWeaponPitch(), GetWeaponWorldYaw(), 0.f));
+	// 필살기: 옥스 자세(손잡이를 머리 옆으로)와 찌르며 내지르기는 검 축 위치도 옮긴다
+	WeaponPivot->SetRelativeLocation(WeaponPivotBaseLocation + (Ultimate ? Ultimate->GetWeaponOffset() : FVector::ZeroVector));
 
 	const bool bShotgun = IsShotgunModelShown();
 	if (bShotgun != bShotgunShownApplied)
@@ -405,7 +429,53 @@ float APlayerCharacter::GetSkillCooldownRatio(EPlayerSkill Skill) const
 bool APlayerCharacter::CanAct() const
 {
 	// 경직 중에는 행동하지 못한다. 플레이어는 BP에서 경직을 꺼 두었으므로(HANDOFF: 플레이 테스트 후 결정) 지금은 영향이 없다.
-	return HealthComponent && !HealthComponent->IsDead() && !(HitReaction && HitReaction->IsStaggered());
+	// 필살기 연출 중(기 모으기 ~ 풍압 직후)에도 다른 행동을 하지 않는다
+	return HealthComponent && !HealthComponent->IsDead() && !(HitReaction && HitReaction->IsStaggered())
+		&& !(Ultimate && Ultimate->LocksActions());
+}
+
+void APlayerCharacter::FaceCursorForAttack()
+{
+	// 커서가 있으면(게임) 그쪽으로 즉시 돈다. 커서가 없으면(테스트 등) 지금 방향 그대로 쓴다.
+	if (bHasCursorTarget)
+	{
+		const FVector ToCursor = (CursorTarget - GetActorLocation()).GetSafeNormal2D();
+		if (!ToCursor.IsNearlyZero())
+		{
+			SetActorRotation(FRotator(0.f, ToCursor.Rotation().Yaw, 0.f));
+		}
+	}
+	AttackFacingUntil = GetNow() + AttackFacingHoldTime;
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+}
+
+void APlayerCharacter::UpdateFacingMode()
+{
+	// 차징 중에는 커서를 계속 바라본다(떼는 순간 그 방향으로 나간다). 공격 직후 잠깐은 공격 방향을 유지한다.
+	// 그 밖에는 이동 방향을 본다.
+	const bool bCharging = IsChargingMelee() && CanAct();
+	if (bCharging && bHasCursorTarget)
+	{
+		const FVector ToCursor = (CursorTarget - GetActorLocation()).GetSafeNormal2D();
+		if (!ToCursor.IsNearlyZero())
+		{
+			SetActorRotation(FRotator(0.f, ToCursor.Rotation().Yaw, 0.f));
+		}
+	}
+	const bool bHoldFacing = bCharging || GetNow() < AttackFacingUntil || (Ultimate && Ultimate->IsActive());
+	GetCharacterMovement()->bOrientRotationToMovement = !bHoldFacing;
+}
+
+bool APlayerCharacter::UseUltimate()
+{
+	if (!CanAct() || IsDashing() || !Ultimate || !Ultimate->IsReady())
+	{
+		return false;
+	}
+	// 커서가 없으면(테스트 등) 바라보는 방향으로
+	const FVector Aim = bHasCursorTarget ? CursorTarget : GetActorLocation() + GetActorForwardVector() * 1000.f;
+	ResetMeleeCharge();
+	return Ultimate->TryActivate(Aim);
 }
 
 void APlayerCharacter::AimAt(const FVector& WorldTarget)
@@ -504,6 +574,7 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	UpdateFacingMode();
 	UpdateRunPose(DeltaSeconds);
 	ApplyVisualPose();
 	UpdateSwordTrail();
@@ -513,6 +584,13 @@ void APlayerCharacter::Tick(float DeltaSeconds)
 	UpdateChargeHum();
 	UpdateDashTrail();
 	UpdateShotgunBurnSound();
+	UpdateDashSlashTicks();
+	// 대시가 끝나면 적과 다시 부딪힌다
+	if (bDashPassThrough && !IsDashing())
+	{
+		bDashPassThrough = false;
+		GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	}
 
 	// 차징이 다 찬 순간을 알린다: 소리 + 몸 발광. "지금 떼면 강공격"을 보고 들을 수 있게.
 	if (MeleePressTime >= 0.0 && !bChargeFullNotified && GetMeleeChargeRatio() >= 1.f)
@@ -596,7 +674,9 @@ void APlayerCharacter::UpdateSwordTrail()
 			const float A = static_cast<float>(Step) / Steps;
 			const FVector Dir = FRotator(PrevTrailRotation.Pitch + DeltaPitch * A, PrevTrailRotation.Yaw + DeltaYaw * A, 0.f).Vector();
 			const FVector Base = FMath::Lerp(PrevTrailPivot, Pivot, A);
-			TrailPoints.Add({ Base + Dir * SwordTipDistance, Now - FrameDelta * (1.0 - A), SwordTrailSize });
+			// 큐브는 칼날 길이 x 비율 크기로, 칼끝에서 손잡이 쪽으로 자기 크기만큼 걸쳐 놓는다 (칼날 바깥쪽을 덮는 띠)
+			const float Size = SwordTipDistance * SwordTrailSizeRatio;
+			TrailPoints.Add({ Base + Dir * (SwordTipDistance - Size * 0.5f), Now - FrameDelta * (1.0 - A), Size });
 		}
 		PrevTrailRotation = Rotation;
 		PrevTrailPivot = Pivot;
@@ -698,6 +778,7 @@ void APlayerCharacter::MeleeAttack()
 	{
 		return;
 	}
+	FaceCursorForAttack();
 
 	const int32 Step = GetComboIndex();
 	const FVector2D EllipseSize(MeleeSideRadius * 2.f, MeleeForwardRadius * 2.f);
@@ -723,6 +804,21 @@ void APlayerCharacter::MeleeAttack()
 		// 호는 뒤(180)에서 시작해 오른쪽 → 정면 → 왼쪽 → 뒤(-180)로 한 바퀴. 무기도 같이 한 바퀴 돈다.
 		StartWeaponSwing(180.f, -180.f, 0.18f);
 		PlayAttackSound(SpinSound ? SpinSound.Get() : MeleeSound.Get());
+		// 한 바퀴 돈 뒤 그 자리에 칼날 용오름: 1.5배 원 안에 회전 베기와 같은 데미지를 0.5초 동안 5틱으로
+		if (BladeTornadoClass)
+		{
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.Owner = this;
+			SpawnParams.Instigator = this;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (ABladeTornado* Tornado = GetWorld()->SpawnActor<ABladeTornado>(BladeTornadoClass, FTransform(GetActorLocation()), SpawnParams))
+			{
+				const float FeetZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				Tornado->Init(this, GetController(), GetActorLocation(), FeetZ, SpinRadius * TornadoRadiusScale,
+					MeleeDamage * SpinDamageMultiplier * TornadoDamageScale);
+				LastBladeTornado = Tornado;
+			}
+		}
 		CurrentMeleeCooldown = FinisherCooldown;
 		LastMeleeAttack = EMeleeAttackKind::Spin;
 		break;
@@ -741,6 +837,7 @@ void APlayerCharacter::ChargedAttack()
 	{
 		return;
 	}
+	FaceCursorForAttack();
 
 	// 떼는 순간의 위치와 방향에 파도를 고정한다. 그 뒤 움직이거나 조준을 돌려도 파도는 처음 방향으로 퍼진다.
 	ChargedOrigin = GetActorLocation();
@@ -880,7 +977,9 @@ void APlayerCharacter::UpdateChargeVisuals(float DeltaSeconds)
 	ChargeZoomAlpha = FMath::FInterpTo(ChargeZoomAlpha, bCharging ? 1.f : 0.f, DeltaSeconds, bCharging ? 4.f : 8.f);
 	if (BaseArmLength > 0.f)
 	{
-		CameraBoom->TargetArmLength = BaseArmLength * (1.f - ChargeZoomAmount * ChargeZoomAlpha);
+		// 필살기 와이드: 필살기 컴포넌트가 정한 배율을 곱한다 (차징 줌과 같이 쓰므로 팔 길이는 여기 한 곳에서만 정한다)
+		const float WideScale = Ultimate ? Ultimate->GetArmLengthScale() : 1.f;
+		CameraBoom->TargetArmLength = BaseArmLength * (1.f - ChargeZoomAmount * ChargeZoomAlpha) * WideScale;
 	}
 
 	const bool bVisible = IsChargeMoteVisible();
@@ -1005,18 +1104,21 @@ bool APlayerCharacter::DashSlash()
 	}
 	bDashSlashUsed = true;
 
-	// 판정: 대시 시작점에서 대시 방향으로 DashDistance만큼의 선분, 양옆 DashSlashHalfWidth(+ 대상 캡슐 반지름).
-	// 이미 지나온 곳과 앞으로 지나갈 곳을 한 번에 벤다. "질풍처럼 지나가며 벤다"를 판정 한 번으로 만든다.
+	// 판정: 대시 시작점에서 대시 방향으로 DashDistance x 배율만큼의 선분, 양옆 DashSlashHalfWidth x 배율(+ 대상 캡슐 반지름).
+	// 이미 지나온 곳과 앞으로 지나갈 곳을 한 번에 정한다. 데미지는 이 대상들에게 0.5초 동안 5번 나눠 넣는다(UpdateDashSlashTicks).
+	const float Length = DashDistance * DashSlashRangeScale;
+	const float HalfWidth = DashSlashHalfWidth * DashSlashRangeScale;
 	const FVector Start = DashStartLocation;
-	const FVector End = DashStartLocation + DashDirection * DashDistance;
+	const FVector End = DashStartLocation + DashDirection * Length;
 	const FVector Mid = (Start + End) * 0.5f;
 
 	TArray<FOverlapResult> Overlaps;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PlayerDashSlash), false, this);
 	GetWorld()->OverlapMultiByObjectType(Overlaps, Mid, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
-		FCollisionShape::MakeSphere(DashDistance * 0.5f + DashSlashHalfWidth + 100.f), Params);
+		FCollisionShape::MakeSphere(Length * 0.5f + HalfWidth + 100.f), Params);
 
 	TSet<AActor*> HitActors;
+	DashSlashTargets.Reset();
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		AActor* Target = Overlap.GetActor();
@@ -1026,22 +1128,20 @@ bool APlayerCharacter::DashSlash()
 		}
 		const FVector Location = Target->GetActorLocation();
 		const FVector Closest = FMath::ClosestPointOnSegment(FVector(Location.X, Location.Y, Start.Z), Start, End);
-		if (FVector::Dist2D(Closest, Location) > DashSlashHalfWidth + Target->GetSimpleCollisionRadius())
+		if (FVector::Dist2D(Closest, Location) > HalfWidth + Target->GetSimpleCollisionRadius())
 		{
 			continue;
 		}
 		HitActors.Add(Target);
-		const FHitResult Hit(Target, Overlap.GetComponent(), Location, -DashDirection);
-		UGameplayStatics::ApplyPointDamage(Target, DashSlashDamage, DashDirection, Hit, GetController(), this,
-			DashSlashDamageType ? DashSlashDamageType : MeleeDamageType);
+		DashSlashTargets.Add(Target);
 	}
+	DashSlashStartTime = GetNow();
+	DashSlashTickIndex = 0;
+	DashSlashTicksWithHit = 0;
+	UpdateDashSlashTicks();
 
-	// 연출: 바닥에 대시 경로를 따라 베인 자국(직사각형 섬광) + 날카로운 소리
-	if (AAreaIndicator* Trail = AAreaIndicator::Spawn(GetWorld(), AreaIndicatorClass))
-	{
-		const float FeetZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-		Trail->ShowRect(Start, DashDirection, FeetZ, DashDistance, DashSlashHalfWidth, 0.35f, EAreaIndicatorMode::Flash, DashSlashColor);
-	}
+	// 연출: 대시 경로를 따라 바람을 가르는 선 여러 개 + 날카로운 소리 (바닥 직사각형 표시는 쓰지 않는다)
+	AMeshBurst::SpawnBurst(GetWorld(), DashSlashLinesClass, FVector(Mid.X, Mid.Y, GetActorLocation().Z), DashDirection);
 	PlayAttackSound(DashSlashSound ? DashSlashSound.Get() : MeleeSound.Get());
 	// 지나가며 한 번에 크게 베는 동작
 	StartWeaponSwing(100.f, -100.f, 0.1f);
@@ -1049,6 +1149,41 @@ bool APlayerCharacter::DashSlash()
 	LastMeleeAttack = EMeleeAttackKind::DashSlash;
 	ReceiveMeleeAttack(HitActors.Num());
 	return true;
+}
+
+void APlayerCharacter::UpdateDashSlashTicks()
+{
+	// 대시 베기 데미지를 DashSlashTickDuration 동안 DashSlashTickCount번으로 나눠 넣는다 (첫 틱은 즉시).
+	// 틱마다 맞은 적의 피격 연출(번쩍·휘청·불똥)이 따로 나와 "티디디딕" 하고 여러 번 베는 느낌이 난다.
+	const int32 Count = FMath::Max(1, DashSlashTickCount);
+	const double Interval = DashSlashTickDuration / Count;
+	const float TickDamage = DashSlashDamage / Count;
+	const TSubclassOf<UDamageType> DamageType = DashSlashDamageType ? DashSlashDamageType : MeleeDamageType;
+	while (DashSlashTickIndex < Count && GetNow() >= DashSlashStartTime + Interval * DashSlashTickIndex)
+	{
+		int32 HitThisTick = 0;
+		for (const TWeakObjectPtr<AActor>& Weak : DashSlashTargets)
+		{
+			AActor* Target = Weak.Get();
+			if (!Target || !IsDamageableTarget(Target))
+			{
+				continue;
+			}
+			const FHitResult Hit(Target, nullptr, Target->GetActorLocation(), -DashDirection);
+			UGameplayStatics::ApplyPointDamage(Target, TickDamage, DashDirection, Hit, GetController(), this, DamageType);
+			++HitThisTick;
+		}
+		if (HitThisTick > 0)
+		{
+			++DashSlashTicksWithHit;
+		}
+		// "딕"은 베인 적이 있는 틱에만 낸다 (아무도 없는데 "티디디딕"이 나던 버그)
+		if (HitThisTick > 0 && DashSlashTickSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, DashSlashTickSound, GetActorLocation());
+		}
+		++DashSlashTickIndex;
+	}
 }
 
 int32 APlayerCharacter::ApplyEllipseDamage(float ForwardRadius, float SideRadius, float Damage, TSubclassOf<UDamageType> DamageType)
@@ -1196,6 +1331,7 @@ void APlayerCharacter::FireShotgun()
 	{
 		return;
 	}
+	FaceCursorForAttack();
 	ShotgunNextShotTime = Now + ShotgunShotInterval;
 	// 불타는 탄약 중에는 탄이 줄지 않는다 (재장전 없이 연사 간격마다 계속 쏜다)
 	if (!IsShotgunBurning())
@@ -1257,8 +1393,54 @@ void APlayerCharacter::FireShotgun()
 	// 연출: 근접 무기 대신 샷건이 나타나고, 반동으로 총구와 몸이 뒤로 젖혀진다 (ApplyVisualPose)
 	ShotgunFireTime = GetNow();
 	ApplyVisualPose();
+	// 총이 보이는 자세가 된 뒤에 총구·약실 위치를 잡는다
+	SpawnShotgunEffects(Forward);
 
 	ReceiveShotgunFired(PelletEnds);
+}
+
+FVector APlayerCharacter::GetShotgunMuzzleLocation() const
+{
+	// 총 메시의 앞(+X) 끝 가운데. 메시가 없으면 캡슐 앞.
+	if (ShotgunMesh && ShotgunMesh->GetStaticMesh())
+	{
+		const FBoxSphereBounds Bounds = ShotgunMesh->GetStaticMesh()->GetBounds();
+		const FVector Local(Bounds.Origin.X + Bounds.BoxExtent.X, Bounds.Origin.Y, Bounds.Origin.Z);
+		return ShotgunMesh->GetComponentTransform().TransformPosition(Local);
+	}
+	return GetActorLocation() + GetActorForwardVector() * GetCapsuleComponent()->GetScaledCapsuleRadius();
+}
+
+void APlayerCharacter::SpawnShotgunEffects(const FVector& Forward)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+	// 총구 연기: 총구 앞으로 퍼지며 피어오른다
+	if (MuzzleSmokeClass)
+	{
+		AMeshBurst::SpawnBurst(World, MuzzleSmokeClass, GetShotgunMuzzleLocation(), Forward);
+	}
+	// 탄피: 총 가운데(약실)에서 오른쪽 위로 튀어나와 뒤로 떨어진다
+	if (ShellCasingClass && ShotgunMesh)
+	{
+		const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward).GetSafeNormal();
+		const FVector Port = ShotgunMesh->Bounds.Origin + Right * 6.f;
+		const FVector Velocity = Forward * ShellEjectVelocity.X * FMath::FRandRange(0.7f, 1.3f)
+			+ Right * ShellEjectVelocity.Y * FMath::FRandRange(0.8f, 1.2f)
+			+ FVector::UpVector * ShellEjectVelocity.Z * FMath::FRandRange(0.85f, 1.15f);
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		if (AShellCasing* Shell = World->SpawnActor<AShellCasing>(ShellCasingClass,
+			FTransform(FRotator(0.f, Forward.Rotation().Yaw + 90.f, 0.f), Port), Params))
+		{
+			const float FeetZ = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+			Shell->Init(Velocity, FeetZ);
+			LastShellCasing = Shell;
+		}
+	}
 }
 
 void APlayerCharacter::Dash()
@@ -1299,6 +1481,10 @@ void APlayerCharacter::Dash()
 	GetCharacterMovement()->ApplyRootMotionSource(DashForce);
 
 	DashEndTime = GetWorld()->GetTimeSeconds() + DashDuration;
+	// 대시하는 동안 적(Pawn)을 뚫고 지나간다. 막히면 대시 거리가 들쭉날쭉하고, 무리 사이를 빠져나가는 용도로 쓸 수 없다.
+	// 대시가 끝나면 Tick에서 되돌린다(벽은 WorldStatic이라 그대로 막힌다).
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	bDashPassThrough = true;
 	// 대시 베기 판정용: 이번 대시의 경로
 	DashStartLocation = GetActorLocation();
 	DashDirection = Direction;
@@ -1330,6 +1516,12 @@ void APlayerCharacter::HandleDeath(AController* Killer)
 	// 대시 도중에 죽으면 RootMotionSource가 남아서 시체가 미끄러지므로 먼저 제거한다.
 	GetCharacterMovement()->RemoveRootMotionSource(DashRootMotionName);
 	DashEndTime = 0.0;
+	DashSlashTargets.Reset();
+	if (bDashPassThrough)
+	{
+		bDashPassThrough = false;
+		GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	}
 	ResetMeleeCharge();
 	UpdateChargeHum();
 	ShotgunBurnEndTime = -100.0;

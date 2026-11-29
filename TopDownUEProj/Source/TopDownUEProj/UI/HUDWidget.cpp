@@ -20,6 +20,7 @@ void UHUDWidget::NativeConstruct()
 
 	// 스킬 아이콘 전용 머티리얼 인스턴스. 같은 MI를 쓰는 다른 위젯과 채움이 섞이지 않게 하기 위해서다.
 	DashMaterial = DashIcon ? DashIcon->GetDynamicMaterial() : nullptr;
+	UltimateMaterial = UltimateIcon ? UltimateIcon->GetDynamicMaterial() : nullptr;
 	RefreshAll(true);
 }
 
@@ -45,7 +46,7 @@ void UHUDWidget::SetViewModel(UHUDViewModel* InViewModel)
 		using FDesc = UHUDViewModel::FFieldNotificationClassDescriptor;
 		for (const UE::FieldNotification::FFieldId& Field : {
 			FDesc::HealthPercent, FDesc::CurrentHealth, FDesc::MaxHealth, FDesc::KillCount,
-			FDesc::DashCooldownRemaining, FDesc::DashCooldownRatio })
+			FDesc::DashCooldownRemaining, FDesc::DashCooldownRatio, FDesc::UltimateRatio, FDesc::bUltimateReady })
 		{
 			ViewModel->AddFieldValueChangedDelegate(Field, Delegate);
 		}
@@ -72,6 +73,10 @@ void UHUDWidget::HandleViewModelChanged(UObject* Object, UE::FieldNotification::
 	{
 		RefreshKillCount();
 	}
+	else if (FieldId == FDesc::UltimateRatio || FieldId == FDesc::bUltimateReady)
+	{
+		RefreshUltimate();
+	}
 	else if (ViewModel)
 	{
 		RefreshSkill(DashIcon, DashMaterial, DashCooldownText, ViewModel->GetDashCooldownRemaining(), ViewModel->GetDashCooldownRatio());
@@ -85,6 +90,55 @@ void UHUDWidget::RefreshAll(bool bSnapHealth)
 	const float DashRemaining = ViewModel ? ViewModel->GetDashCooldownRemaining() : 0.f;
 	const float DashRatio = ViewModel ? ViewModel->GetDashCooldownRatio() : 0.f;
 	RefreshSkill(DashIcon, DashMaterial, DashCooldownText, DashRemaining, DashRatio);
+	RefreshUltimate();
+}
+
+void UHUDWidget::RefreshUltimate()
+{
+	const float Ratio = ViewModel ? ViewModel->GetUltimateRatio() : 0.f;
+	const bool bReady = ViewModel && ViewModel->IsUltimateReady();
+	if (UltimateMaterial)
+	{
+		UltimateMaterial->SetScalarParameterValue(ProgressParam, Ratio);
+	}
+	if (UltimateIcon)
+	{
+		UltimateIcon->SetRenderOpacity(bReady ? 1.f : CoolingOpacity);
+	}
+	if (bReady && !bUltimateShown)
+	{
+		const UWorld* World = GetWorld();
+		UltimateReadySince = World ? World->GetTimeSeconds() : 0.0;
+	}
+	bUltimateShown = bReady;
+	const ESlateVisibility EffectVisibility = bReady ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (UltimateGalaxy)
+	{
+		UltimateGalaxy->SetVisibility(EffectVisibility);
+	}
+	if (UltimatePulse)
+	{
+		UltimatePulse->SetVisibility(EffectVisibility);
+	}
+	if (!bReady)
+	{
+		UltimateIconScale = 1.f;
+		if (UltimateIcon)
+		{
+			UltimateIcon->SetRenderScale(FVector2D(1.f));
+		}
+	}
+}
+
+float UHUDWidget::HeartbeatAt(float Time) const
+{
+	// "두-근": 주기 시작에 큰 박동, 0.22초 뒤에 작은 박동. 각각 빠르게 커졌다 지수로 줄어든다.
+	const float T = FMath::Fmod(FMath::Max(Time, 0.f), HeartbeatPeriod);
+	auto Beat = [](float Dt, float Amp)
+	{
+		return Dt < 0.f ? 0.f : Amp * (Dt < 0.04f ? Dt / 0.04f : FMath::Exp(-(Dt - 0.04f) / 0.08f));
+	};
+	return FMath::Clamp(Beat(T, 1.f) + Beat(T - 0.22f, 0.6f), 0.f, 1.f);
 }
 
 void UHUDWidget::RefreshHealth(bool bSnap)
@@ -159,6 +213,25 @@ void UHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		if (HealthBarDelayed)
 		{
 			HealthBarDelayed->SetPercent(HealthBarState.Delayed);
+		}
+
+		// 필살기 준비: 심장 박동 (아이콘이 두 번씩 뛰고, 고리가 박동마다 퍼지며 사라진다)
+		if (bUltimateShown)
+		{
+			const float Since = static_cast<float>(World->GetTimeSeconds() - UltimateReadySince);
+			const float Beat = HeartbeatAt(Since);
+			UltimateIconScale = 1.f + HeartbeatScale * Beat;
+			if (UltimateIcon)
+			{
+				UltimateIcon->SetRenderScale(FVector2D(UltimateIconScale));
+			}
+			if (UltimatePulse)
+			{
+				// 큰 박동마다 1배 → 1.7배로 퍼지며 사라지는 고리
+				const float Cycle = FMath::Fmod(Since, HeartbeatPeriod) / HeartbeatPeriod;
+				UltimatePulse->SetRenderScale(FVector2D(1.f + 0.7f * Cycle));
+				UltimatePulse->SetRenderOpacity(FMath::Square(1.f - Cycle));
+			}
 		}
 	}
 }

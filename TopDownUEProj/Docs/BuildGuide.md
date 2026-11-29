@@ -10,7 +10,7 @@ Select-String build.log -Pattern "error|warning|Result:"
 ```
 - 출력은 파이프로 거르지 말고 파일에 전부 저장한 뒤 검색한다. 에러 원문은 UBT `Log.txt`에 남지 않는다.
 
-## 2. 자동화 테스트 (37개, 에디터를 끈 상태)
+## 2. 자동화 테스트 (39개, 에디터를 끈 상태)
 ```powershell
 & "D:\Unreal\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "D:\Unrealrepos\TopDownProj\TopDownUEProj\TopDownUEProj.uproject" -ExecCmds="Automation RunTests TopDown.; Quit" -unattended -nopause -nullrhi -nosplash -NoSound -log -abslog="autotest.log"
 Get-Content autotest.log -Encoding UTF8 | Select-String "Test Completed|TEST COMPLETE"

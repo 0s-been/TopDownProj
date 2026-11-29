@@ -59,6 +59,36 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> DashCooldownText;
 
+	/**
+	 * 필살기 아이콘(대시 옆). 게이지만큼 원형으로 차오른다(M_RadialProgress의 Progress).
+	 * 다 차면: 아이콘이 심장 박동처럼 두 번씩 뛰고(UltimatePulse 고리가 퍼지며 사라짐),
+	 * 은하수처럼 빛이 소용돌이치며 모여드는 효과(UltimateGalaxy, M_UIGalaxy)가 켜진다. 박동은 화면 연출이라 위젯 Tick에서 한다.
+	 */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> UltimateIcon;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> UltimateGalaxy;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UImage> UltimatePulse;
+
+	// 심장 박동 주기와 크기
+	UPROPERTY(EditDefaultsOnly, Category = "HUD|Ultimate", meta = (ClampMin = "0.2", Units = "s"))
+	float HeartbeatPeriod = 0.9f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "HUD|Ultimate", meta = (ClampMin = "0"))
+	float HeartbeatScale = 0.14f;
+
+public:
+	// 테스트용: 필살기 준비 연출(은하수·박동)이 켜져 있는지, 지금 아이콘 크기 배율
+	bool IsUltimateEffectShown() const { return bUltimateShown; }
+	float GetUltimateIconScale() const { return UltimateIconScale; }
+	// 박동 곡선: 주기 안 시각(초) → 0~1 (두 번 뛰는 "두근")
+	float HeartbeatAt(float Time) const;
+
+protected:
+
 private:
 	// ViewModel의 FieldNotify 알림을 받는다.
 	void HandleViewModelChanged(UObject* Object, UE::FieldNotification::FFieldId FieldId);
@@ -74,6 +104,14 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> DashMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> UltimateMaterial;
+
+	void RefreshUltimate();
+	bool bUltimateShown = false;
+	float UltimateIconScale = 1.f;
+	double UltimateReadySince = 0.0;
 
 	FDelayedBar HealthBarState;
 };

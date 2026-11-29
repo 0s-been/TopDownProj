@@ -102,6 +102,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Health")
 	bool IsInvincible() const;
 
+	// 지금부터 Seconds초 동안 무적 (이미 더 긴 무적이 있으면 그대로). 필살기처럼 연출 중에 맞지 않아야 할 때 쓴다.
+	void GrantInvincibility(float Seconds);
+
 	UPROPERTY(BlueprintAssignable, Category = "Health")
 	FOnHealthChangedSignature OnHealthChanged;
 

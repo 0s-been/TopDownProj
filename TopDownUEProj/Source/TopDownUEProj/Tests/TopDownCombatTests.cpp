@@ -281,6 +281,8 @@ bool FTopDownInputMappingTest::RunTest(const FString& Parameters)
 		// 일시정지: ESC는 패키지 게임용, P는 PIE용 (PIE에서는 ESC가 플레이를 끝낸다)
 		{ EKeys::Escape.GetFName(), TEXT("IA_Pause") },
 		{ EKeys::P.GetFName(), TEXT("IA_Pause") },
+		// 필살기
+		{ EKeys::R.GetFName(), TEXT("IA_Ultimate") },
 	};
 
 	const TArray<FEnhancedActionKeyMapping>& Mappings = IMC->GetMappings();
@@ -311,7 +313,7 @@ bool FTopDownInputMappingTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("컨트롤러 BP 로드"), ControllerClass))
 	{
 		const UObject* CDO = ControllerClass->GetDefaultObject();
-		for (const TCHAR* PropName : { TEXT("DefaultMappingContext"), TEXT("MoveAction"), TEXT("MeleeAttackAction"), TEXT("ShotgunAction"), TEXT("DashAction"), TEXT("PauseAction") })
+		for (const TCHAR* PropName : { TEXT("DefaultMappingContext"), TEXT("MoveAction"), TEXT("MeleeAttackAction"), TEXT("ShotgunAction"), TEXT("DashAction"), TEXT("PauseAction"), TEXT("UltimateAction") })
 		{
 			const FObjectPropertyBase* Prop = FindFProperty<FObjectPropertyBase>(ControllerClass, PropName);
 			const UObject* Value = Prop ? Prop->GetObjectPropertyValue_InContainer(CDO) : nullptr;

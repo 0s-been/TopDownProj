@@ -1,6 +1,8 @@
 #include "Game/TopDownGameMode.h"
 
 #include "TopDownUEProj.h"
+#include "Character/PlayerCharacter.h"
+#include "Character/UltimateComponent.h"
 #include "Combat/HealthComponent.h"
 #include "Combat/MeshBurst.h"
 #include "Enemy/EnemyData.h"
@@ -295,6 +297,17 @@ void ATopDownGameMode::HandleEnemyDeath(UHealthComponent* HealthComponent, ACont
 
 	// 처치 보상: 확률로 회복 아이템을 떨어뜨린다. 게임 오버 뒤에는 떨어뜨리지 않는다.
 	const AActor* DeadEnemy = HealthComponent ? HealthComponent->GetOwner() : nullptr;
+
+	// 필살기 게이지: 처치한 적의 점수만큼 (엘리트는 크게)
+	if (APlayerCharacter* Player = Cast<APlayerCharacter>(Killer->GetPawn()))
+	{
+		const AEnemyBase* Enemy = Cast<AEnemyBase>(DeadEnemy);
+		const UEnemyData* Data = Enemy ? Enemy->GetEnemyData() : nullptr;
+		if (UUltimateComponent* Ultimate = Player->GetUltimate())
+		{
+			Ultimate->AddCharge(Data ? Data->UltimateCharge : 1.f);
+		}
+	}
 	const bool bGameOver = State && State->IsGameOver();
 	if (DeadEnemy && !bGameOver && PickupDropChance > 0.f && FMath::FRand() < PickupDropChance)
 	{

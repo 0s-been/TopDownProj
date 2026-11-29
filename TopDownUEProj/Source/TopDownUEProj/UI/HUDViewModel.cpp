@@ -1,6 +1,7 @@
 #include "UI/HUDViewModel.h"
 
 #include "Character/PlayerCharacter.h"
+#include "Character/UltimateComponent.h"
 #include "Combat/HealthComponent.h"
 #include "Game/TopDownGameState.h"
 
@@ -55,6 +56,11 @@ void UHUDViewModel::UpdateCooldowns(const APlayerCharacter* Player)
 	UE_MVVM_SET_PROPERTY_VALUE(DashCooldownRatio, Player->GetSkillCooldownRatio(EPlayerSkill::Dash));
 	UE_MVVM_SET_PROPERTY_VALUE(ShotgunCooldownRemaining, Player->GetSkillCooldownRemaining(EPlayerSkill::Shotgun));
 	UE_MVVM_SET_PROPERTY_VALUE(ShotgunCooldownRatio, Player->GetSkillCooldownRatio(EPlayerSkill::Shotgun));
+	if (const UUltimateComponent* Ultimate = Player->GetUltimate())
+	{
+		UE_MVVM_SET_PROPERTY_VALUE(UltimateRatio, Ultimate->GetChargeRatio());
+		UE_MVVM_SET_PROPERTY_VALUE(bUltimateReady, Ultimate->IsReady());
+	}
 }
 
 void UHUDViewModel::HandleHealthChanged(UHealthComponent* Health, float NewHealth, float NewMaxHealth, float Delta)

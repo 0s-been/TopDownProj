@@ -96,6 +96,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Burst", meta = (ClampMin = "0", Units = "cm"))
 	float SpawnHeight = 5.f;
 
+	// 선을 따라 흩뿌리기: Direction(수평) 방향 길이 SpawnAlongLength(가운데 기준), 옆으로 ±SpawnHalfWidth.
+	// 대시 베기·필살기 풍압처럼 "경로를 따라 생기는 선들"에 쓴다. 0이면 쓰지 않는다.
+	UPROPERTY(EditDefaultsOnly, Category = "Burst", meta = (ClampMin = "0", Units = "cm"))
+	float SpawnAlongLength = 0.f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Burst", meta = (ClampMin = "0", Units = "cm"))
+	float SpawnHalfWidth = 0.f;
+
 	// 크기(cm): 시작 → 끝 (끝을 0으로 두면 작아지며 사라진다)
 	UPROPERTY(EditDefaultsOnly, Category = "Burst", meta = (ClampMin = "0", Units = "cm"))
 	float SizeStart = 6.f;

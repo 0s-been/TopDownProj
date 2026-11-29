@@ -20,8 +20,15 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
+#include "Character/UltimateComponent.h"
+#include "Combat/GroundScar.h"
+#include "Combat/BladeTornado.h"
+#include "Combat/ShellCasing.h"
 #include "Combat/MeshBurst.h"
 #include "Combat/MortarShell.h"
+#include "Combat/UltimateThrust.h"
+#include "UI/HUDViewModel.h"
+#include "UI/HUDWidget.h"
 #include "Combat/ShotgunBlast.h"
 #include "Combat/Projectile.h"
 #include "Game/GroundDecorator.h"
@@ -287,7 +294,8 @@ bool FTopDownComboTest::RunTest(const FString& Parameters)
 	AActor* Front = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(150, 0, TestZ));
 	AActor* Behind = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(-150, 0, TestZ));
 	AActor* FarFront = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(420, 0, TestZ));
-	if (!TestNotNull(TEXT("플레이어"), Player) || !TestNotNull(TEXT("더미"), FarFront))
+	AActor* OutOfTornado = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(-700, 0, TestZ));
+	if (!TestNotNull(TEXT("플레이어"), Player) || !TestNotNull(TEXT("더미"), FarFront) || !TestNotNull(TEXT("더미"), OutOfTornado))
 	{
 		return false;
 	}
@@ -323,6 +331,33 @@ bool FTopDownComboTest::RunTest(const FString& Parameters)
 	// 3타 뒤에는 다시 1타. 콤보 표시(발밑 링)도 꺼진다.
 	TestEqual(TEXT("3타 다음은 1타"), Player->GetComboIndex(), 0);
 	TestEqual(TEXT("3타 뒤에는 콤보 표시 없음"), Player->GetComboWindowRatio(), 0.f);
+
+	// 3타 뒤 칼날 용오름: 회전 베기 원의 1.5배(570) 안에 같은 데미지(40)를 0.5초 동안 5틱(8씩)
+	ABladeTornado* Tornado = Player->GetLastBladeTornado();
+	if (TestNotNull(TEXT("3타 뒤 칼날 용오름이 생긴다"), Tornado))
+	{
+		TestEqual(TEXT("용오름 반지름 = 회전 베기 x 1.5"), Tornado->GetRadius(), 570.f, 0.1f);
+		// 이 테스트 월드에서는 새로 생긴 액터가 Tick하지 않으므로(PIE에서는 정상) 용오름 시간을 직접 흘린다
+		auto StepTornado = [&](float Seconds)
+		{
+			for (float T = 0.f; T < Seconds - KINDA_SMALL_NUMBER; T += 1.f / 60.f)
+			{
+				Tornado->Advance(1.f / 60.f);
+			}
+		};
+		StepTornado(0.1f);
+		TestEqual(TEXT("회전 베기가 다 돈 뒤에 솟구친다 (아직 틱 없음)"), Tornado->GetTicksDone(), 0);
+		TestEqual(TEXT("용오름 전에는 420 더미 그대로"), GetHealth(FarFront), 60.f);
+		StepTornado(0.6f);
+		TestEqual(TEXT("0.5초 안에 5틱"), Tornado->GetTicksDone(), 5);
+		TestEqual(TEXT("5틱 모두 적을 벤다"), Tornado->GetTicksWithHit(), 5);
+		TestEqual(TEXT("회전 베기 밖(420)도 용오름 안이라 40"), GetHealth(FarFront), 20.f);
+		TestEqual(TEXT("뒤쪽도 40"), GetHealth(Behind), 20.f);
+		TestEqual(TEXT("용오름 밖(700)은 안 맞음"), GetHealth(OutOfTornado), 100.f);
+		TestTrue(TEXT("칼날이 돈다"), Tornado->GetVisibleBladeCount() > 10);
+		TestTrue(TEXT("바닥 잔해가 솟는다"), Tornado->GetVisibleDebrisCount() > 5);
+		TestTrue(TEXT("바닥에 회오리 자국"), Tornado->GetScarOpacity() > 0.5f);
+	}
 
 	// 콤보 중간에 쉬면 1타로 돌아간다
 	TW.Advance(0.8f);
@@ -489,11 +524,11 @@ bool FTopDownDashSlashTest::RunTest(const FString& Parameters)
 {
 	FScopedTestWorld TW;
 	APlayerCharacter* Player = SpawnPossessedPlayer(TW, FVector(0, 0, TestZ));
-	// 대시 방향(+X, 입력이 없으면 바라보는 방향), 거리 600, 폭 130 + 캡슐 34 = 164
+	// 대시 방향(+X, 입력이 없으면 바라보는 방향). 판정은 1.25배: 길이 600 x 1.25 = 750, 폭 156 x 1.25 = 195 (+ 캡슐 34 = 229)
 	AActor* OnPathNear = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(250, 0, TestZ));
-	AActor* OnPathFar = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(580, 120, TestZ));
-	AActor* Beside = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(300, 220, TestZ));
-	AActor* Beyond = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(800, 0, TestZ));
+	AActor* OnPathFar = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(700, 200, TestZ));
+	AActor* Beside = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(300, 260, TestZ));
+	AActor* Beyond = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(1000, 0, TestZ));
 	if (!TestNotNull(TEXT("플레이어"), Player) || !TestNotNull(TEXT("더미"), Beyond))
 	{
 		return false;
@@ -503,14 +538,31 @@ bool FTopDownDashSlashTest::RunTest(const FString& Parameters)
 
 	Player->Dash();
 	TestTrue(TEXT("대시 중"), Player->IsDashing());
+	TestEqual(TEXT("대시 중에는 적(Pawn)을 뚫고 지나간다"), static_cast<int32>(Player->GetCapsuleComponent()->GetCollisionResponseToChannel(ECC_Pawn)),
+		static_cast<int32>(ECR_Ignore));
 	Player->MeleePressed();
 	TestEqual(TEXT("대시 중 좌클릭 = 대시 베기 (떼기를 기다리지 않음)"), static_cast<int32>(Player->GetLastMeleeAttack()),
 		static_cast<int32>(EMeleeAttackKind::DashSlash));
-	TestEqual(TEXT("경로 가까운 쪽"), GetHealth(OnPathNear), 70.f);
-	TestEqual(TEXT("경로 끝 쪽(옆으로 120)도 폭 안"), GetHealth(OnPathFar), 70.f);
-	TestEqual(TEXT("경로 옆(220)은 폭 밖"), GetHealth(Beside), 100.f);
-	TestEqual(TEXT("대시 거리 너머는 안 맞음"), GetHealth(Beyond), 100.f);
-	TestEqual(TEXT("바닥에 베인 궤적 섬광"), CountIndicators(TW.World, EAreaIndicatorMode::Flash), 1);
+	// 데미지 30을 0.5초 동안 5틱(6씩)으로 나눈다. 첫 틱은 즉시.
+	TestEqual(TEXT("첫 틱은 바로 (6)"), GetHealth(OnPathNear), 94.f);
+	TestTrue(TEXT("틱이 남아 있다"), Player->IsDashSlashTicking());
+	int32 Lines = 0;
+	for (TActorIterator<AMeshBurst> It(TW.World); It; ++It)
+	{
+		Lines += It->GetClass()->GetName().Contains(TEXT("DashSlashLines")) ? 1 : 0;
+	}
+	TestEqual(TEXT("바람을 가르는 선 효과"), Lines, 1);
+	TestEqual(TEXT("바닥 직사각형 표시는 없음"), CountIndicators(TW.World, EAreaIndicatorMode::Flash), 0);
+	TW.Advance(0.25f);
+	Player->UpdateDashSlashTicks();
+	TestEqual(TEXT("0.25초까지 3틱 (18)"), GetHealth(OnPathNear), 82.f);
+	TW.Advance(0.3f);
+	Player->UpdateDashSlashTicks();
+	TestFalse(TEXT("5틱으로 끝"), Player->IsDashSlashTicking());
+	TestEqual(TEXT("경로 가까운 쪽: 합계 30"), GetHealth(OnPathNear), 70.f);
+	TestEqual(TEXT("경로 끝 쪽(앞 700, 옆 200)도 1.25배 범위 안"), GetHealth(OnPathFar), 70.f);
+	TestEqual(TEXT("경로 옆(260)은 폭 밖"), GetHealth(Beside), 100.f);
+	TestEqual(TEXT("범위 너머(1000)는 안 맞음"), GetHealth(Beyond), 100.f);
 
 	// 대시 한 번에 한 번
 	TestFalse(TEXT("같은 대시에서 두 번은 안 됨"), Player->DashSlash());
@@ -518,6 +570,23 @@ bool FTopDownDashSlashTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("대시 베기 뒤 뗌은 아무 공격도 내지 않는다"), static_cast<int32>(Player->GetLastMeleeAttack()),
 		static_cast<int32>(EMeleeAttackKind::DashSlash));
 	TestEqual(TEXT("추가 피해 없음"), GetHealth(OnPathNear), 70.f);
+
+	// 대시가 끝나면 다시 적과 부딪힌다
+	Player->Tick(0.01f);
+	TestEqual(TEXT("대시 뒤에는 다시 막힌다"), static_cast<int32>(Player->GetCapsuleComponent()->GetCollisionResponseToChannel(ECC_Pawn)),
+		static_cast<int32>(ECR_Block));
+	TestEqual(TEXT("적을 벤 틱 5번 (\"딕\" 5번)"), Player->GetDashSlashTicksWithHit(), 5);
+
+	// 아무도 없는 쪽(-X)으로 대시 베기: 틱은 돌지만 "딕" 소리는 나지 않는다 (버그 수정)
+	TW.Advance(1.0f);
+	Player->AimAt(FVector(-1000, 0, TestZ));
+	Player->Dash();
+	Player->MeleePressed();
+	Player->MeleeReleased();
+	TW.Advance(0.6f);
+	Player->UpdateDashSlashTicks();
+	TestFalse(TEXT("빈 대시 베기도 틱은 끝까지"), Player->IsDashSlashTicking());
+	TestEqual(TEXT("벤 적이 없으면 \"딕\" 없음"), Player->GetDashSlashTicksWithHit(), 0);
 	return true;
 }
 
@@ -619,6 +688,22 @@ bool FTopDownWeaponVisualTest::RunTest(const FString& Parameters)
 	// 샷건: 모델이 나타나고 반동으로 젖혀졌다가 돌아오고, 잠시 뒤 다시 근접 무기
 	Player->FireShotgun();
 	TestTrue(TEXT("쏘면 샷건이 보인다"), Player->IsShotgunModelShown());
+	// 총구는 캐릭터 앞쪽
+	TestTrue(TEXT("총구 위치는 캐릭터 앞"), FVector::DotProduct(Player->GetShotgunMuzzleLocation() - Player->GetActorLocation(),
+		Player->GetActorForwardVector()) > 20.f);
+	// 탄피: 튀어나와 연기를 남기며 떨어지고, 바닥에서 튄 뒤 눕는다 (이 테스트 월드에선 새 액터가 Tick하지 않아 직접 흘린다)
+	if (AShellCasing* Shell = Player->GetLastShellCasing(); TestNotNull(TEXT("쏘면 탄피가 튀어나온다"), Shell))
+	{
+		const float FeetZ = Player->GetActorLocation().Z - Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		for (int32 i = 0; i < 120 && !Shell->IsResting(); ++i)
+		{
+			Shell->Advance(1.f / 60.f);
+		}
+		TestTrue(TEXT("탄피가 바닥에 눕는다"), Shell->IsResting());
+		TestTrue(TEXT("바닥에 닿아 튄다 (소리)"), Shell->GetBounceCount() >= 1);
+		TestTrue(TEXT("날아가며 연기를 남긴다"), Shell->GetSmokePuffCount() >= 3);
+		TestEqual(TEXT("바닥 높이에 눕는다"), static_cast<float>(Shell->GetActorLocation().Z), FeetZ + 2.5f, 1.f);
+	}
 	TW.Advance(0.06f);
 	TestTrue(TEXT("쏜 직후 최대로 젖혀진다"), Player->GetRecoilAlpha() > 0.9f);
 	TW.Advance(0.2f);
@@ -970,7 +1055,7 @@ bool FTopDownBurningAmmoTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("일반 탄약은 불타지 않음"), NormalAmmo->IsBurning());
 	TestTrue(TEXT("불타는 탄약"), BurningAmmo->IsBurning());
 
-	// 2) 탄창이 가득해도 불타는 탄약은 먹는다 → 5초 동안 재장전 없이 쏜다
+	// 2) 탄창이 가득해도 불타는 탄약은 먹는다 → 8초 동안 재장전 없이 쏜다
 	TestFalse(TEXT("가득이면 일반 탄약은 못 먹음"), Normal->TryPickup(Player));
 	TestTrue(TEXT("가득이어도 불타는 탄약은 먹음"), Burning->TryPickup(Player));
 	TestTrue(TEXT("불타는 중"), Player->IsShotgunBurning());
@@ -983,12 +1068,13 @@ bool FTopDownBurningAmmoTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("5번 쏴도 탄이 줄지 않음"), Player->GetShotgunAmmo(), 2);
 	TestTrue(TEXT("재장전 없음 (쿨타임 = 연사 간격)"), Player->GetSkillCooldownRemaining(EPlayerSkill::Shotgun) <= 0.45f);
-	TestTrue(TEXT("남은 시간 비율이 줄어든다"), Player->GetShotgunBurnRatio() < 0.65f && Player->GetShotgunBurnRatio() > 0.3f);
+	// 2.25초 지남 → 남은 비율 (8 - 2.25) / 8 = 0.72
+	TestTrue(TEXT("남은 시간 비율이 줄어든다"), Player->GetShotgunBurnRatio() < 0.8f && Player->GetShotgunBurnRatio() > 0.6f);
 
 	// 3) 시간이 지나면 끝나고 평소처럼 탄이 준다
-	TW.Advance(3.0f);
+	TW.Advance(6.0f);
 	Player->Tick(0.01f);
-	TestFalse(TEXT("5초 뒤 끝"), Player->IsShotgunBurning());
+	TestFalse(TEXT("8초 뒤 끝"), Player->IsShotgunBurning());
 	TestFalse(TEXT("소리도 끝"), Player->IsShotgunBurnSoundActive());
 	Player->FireShotgun();
 	TestEqual(TEXT("끝나면 다시 탄이 준다"), Player->GetShotgunAmmo(), 1);
@@ -1085,6 +1171,216 @@ bool FTopDownSwordTrailRunTest::RunTest(const FString& Parameters)
 	TickFor(0.8f);
 	TestTrue(TEXT("멈추면 몸이 선다"), Player->GetRunLeanAngle() < 1.f);
 	TestTrue(TEXT("멈추면 검을 든다"), Player->GetSwordDragAlpha() < 0.1f);
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTopDownUltimateTest, "TopDown.Content.Ultimate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTopDownUltimateTest::RunTest(const FString& Parameters)
+{
+	FScopedTestWorld TW;
+	APlayerCharacter* Player = SpawnPossessedPlayer(TW, FVector(0, 0, TestZ));
+	ATopDownGameMode* GameMode = TW.World->GetAuthGameMode<ATopDownGameMode>();
+	UUltimateComponent* Ultimate = Player ? Player->GetUltimate() : nullptr;
+	if (!TestNotNull(TEXT("플레이어"), Player) || !TestNotNull(TEXT("필살기 컴포넌트"), Ultimate) || !TestNotNull(TEXT("GameMode"), GameMode))
+	{
+		return false;
+	}
+
+	// 1) 게이지: 처음엔 비어 있고, 플레이어가 적을 처치하면 적 데이터의 점수만큼 찬다
+	TestFalse(TEXT("처음엔 쓸 수 없음"), Player->UseUltimate());
+	AEnemyBase* Victim = TW.Spawn<AEnemyBase>(MeleeEnemyClassPath, FVector(-1500, 1500, TestZ));
+	GameMode->RegisterEnemy(Victim);
+	Damage(Victim, 9999.f, Player->GetController());
+	TestEqual(TEXT("근거리 처치 = 1점"), Ultimate->GetChargeRatio(), Victim->GetEnemyData()->UltimateCharge / Ultimate->GetChargeRequired(), 0.001f);
+
+	// HUD ViewModel이 게이지와 준비 상태를 반영하고, 위젯의 심장 박동 곡선은 "두-근"
+	UHUDViewModel* ViewModel = NewObject<UHUDViewModel>();
+	ViewModel->UpdateCooldowns(Player);
+	TestTrue(TEXT("ViewModel 게이지"), ViewModel->GetUltimateRatio() > 0.f && !ViewModel->IsUltimateReady());
+	const UHUDWidget* HudDefaults = GetDefault<UHUDWidget>();
+	TestTrue(TEXT("박동: 처음 크게"), HudDefaults->HeartbeatAt(0.04f) > 0.9f);
+	TestTrue(TEXT("박동: 잠깐 줄었다가"), HudDefaults->HeartbeatAt(0.2f) < 0.3f);
+	TestTrue(TEXT("박동: 두 번째 작은 박동"), HudDefaults->HeartbeatAt(0.26f) > 0.4f);
+	TestTrue(TEXT("박동: 다음 박동까지 쉼"), HudDefaults->HeartbeatAt(0.7f) < 0.05f);
+
+	Ultimate->AddCharge(Ultimate->GetChargeRequired());
+	ViewModel->UpdateCooldowns(Player);
+	TestTrue(TEXT("가득 차면 준비"), Ultimate->IsReady() && ViewModel->IsUltimateReady());
+
+	// 2) 대상: 찌르기 선 위 두 명(가까움, 화면 밖 멀리), 찌르기 폭 밖이지만 풍압 폭 안 한 명, 둘 다 밖 한 명
+	auto SpawnTough = [&](const FVector& Location)
+	{
+		AEnemyBase* Enemy = TW.Spawn<AEnemyBase>(MeleeEnemyClassPath, Location, FRotator(0, 180, 0));
+		if (Enemy)
+		{
+			Enemy->GetHealthComponent()->InitializeHealth(1000.f);
+		}
+		return Enemy;
+	};
+	AEnemyBase* OnLine = SpawnTough(FVector(1500, 0, TestZ));
+	AEnemyBase* FarOnLine = SpawnTough(FVector(3800, 60, TestZ));
+	AEnemyBase* WindOnly = SpawnTough(FVector(800, 220, TestZ));
+	AEnemyBase* Outside = SpawnTough(FVector(800, 700, TestZ));
+	if (!OnLine || !FarOnLine || !WindOnly || !Outside)
+	{
+		return false;
+	}
+
+	// 3) R: 커서(+X) 방향으로 기 모으기 시작. 캐릭터는 그쪽을 보고, 움직이지 못하고, 맞지 않는다.
+	Player->SetCursorTarget(FVector(1000, 0, TestZ));
+	TestTrue(TEXT("필살기 시작"), Player->UseUltimate());
+	TestEqual(TEXT("기 모으기"), static_cast<int32>(Ultimate->GetPhase()), static_cast<int32>(EUltimatePhase::Charging));
+	TestFalse(TEXT("게이지를 다 쓴다"), Ultimate->IsReady());
+	TestTrue(TEXT("커서 방향을 본다"), Player->GetActorForwardVector().Equals(FVector(1, 0, 0), 0.01));
+	TestFalse(TEXT("연출 중 다른 행동 불가"), Player->CanAct());
+	TestTrue(TEXT("연출 중 무적"), Player->GetHealthComponent()->IsInvincible());
+	auto Step = [&](float Seconds)
+	{
+		for (float T = 0.f; T < Seconds - KINDA_SMALL_NUMBER; T += 0.05f)
+		{
+			TW.Advance(0.05f);
+			Ultimate->Update(0.05f);
+			Player->Tick(0.0f);
+		}
+	};
+	// 처음 1초 동안은 커서를 따라 방향을 바꿀 수 있다
+	Step(0.1f);
+	Player->SetCursorTarget(FVector(0, 1000, TestZ));
+	Step(0.1f);
+	TestTrue(TEXT("처음 1초: 커서(+Y)를 따라 돈다"), Player->GetActorForwardVector().Equals(FVector(0, 1, 0), 0.01)
+		&& Ultimate->GetAimDirection().Equals(FVector(0, 1, 0), 0.01));
+	Player->SetCursorTarget(FVector(1000, 0, TestZ));
+	Step(0.8f);
+	TestTrue(TEXT("다시 +X로"), Player->GetActorForwardVector().Equals(FVector(1, 0, 0), 0.01));
+	TestTrue(TEXT("필살기 중 카메라를 멀리 뺀다 (와이드)"), Ultimate->GetArmLengthScale() > 1.3f);
+	Player->SetCursorTarget(FVector(0, -1000, TestZ));
+	TestTrue(TEXT("기 모으는 동안 게임 소리가 줄어든다"), Ultimate->GetDuckVolume() < 0.8f && Ultimate->GetDuckVolume() > 0.05f);
+	TestTrue(TEXT("밝은 띠가 좁아지는 중 (외곽부터 어두워짐)"), Ultimate->GetCurrentBandWidth() < 1.f && Ultimate->GetCurrentBandWidth() > 0.2f);
+	TestTrue(TEXT("옥스 자세: 검 축이 머리 옆으로 올라간다"), Ultimate->GetWeaponOffset().Z > 40.f && Ultimate->GetWeaponOffset().Y > 20.f);
+	TestTrue(TEXT("옥스 자세: 칼끝이 조준 방향, 살짝 아래"), FMath::IsNearlyEqual(Player->GetWeaponYaw(), 0.f, 1.f) && Player->GetWeaponPitch() < -5.f);
+	TestTrue(TEXT("카메라가 조준 방향으로 옮겨 간다"), Ultimate->GetCameraOffset().X > 200.f);
+	TestTrue(TEXT("화면 연출이 켜진다"), Ultimate->GetFocusWeight() > 0.5f);
+	TestTrue(TEXT("검으로 별빛이 모인다"), Ultimate->AreMotesVisible());
+	const int32 InfallMid = Ultimate->GetVisibleInfallCount();
+	TestTrue(TEXT("블랙홀처럼 빨려 드는 줄기"), InfallMid > 0);
+	TestEqual(TEXT("기 모으는 동안은 데미지 없음"), GetHealth(OnLine), 1000.f);
+
+	// 찌르기 직전: 진공(무음), 칼날 방향 띠만 남음, "파칭"
+	Step(0.9f);
+	TestEqual(TEXT("아직 기 모으는 중"), static_cast<int32>(Ultimate->GetPhase()), static_cast<int32>(EUltimatePhase::Charging));
+	TestTrue(TEXT("찌르기 직전은 무음(진공)"), Ultimate->GetDuckVolume() < 0.05f);
+	TestTrue(TEXT("밝은 띠가 칼날 방향으로 좁아짐"), Ultimate->GetCurrentBandWidth() < 0.15f);
+	TestTrue(TEXT("찌르기 직전 칼끝 번쩍임(파칭)"), Ultimate->HasGlinted());
+	TestTrue(TEXT("기가 찰수록 빨려 드는 줄기가 많아진다"), Ultimate->GetVisibleInfallCount() > InfallMid);
+	TestTrue(TEXT("1초가 지나면 커서(-Y)를 움직여도 방향 고정 (+X)"), Player->GetActorForwardVector().Equals(FVector(1, 0, 0), 0.01));
+	TestEqual(TEXT("찌르기 전에는 데미지 없음"), GetHealth(OnLine), 1000.f);
+
+	// 4) 2초: 화면 밖까지 닿는 찌르기 (좁은 직선)
+	Step(0.15f);
+	TestEqual(TEXT("찌르기 뒤"), static_cast<int32>(Ultimate->GetPhase()), static_cast<int32>(EUltimatePhase::Released));
+	TestEqual(TEXT("찌르기: 선 위 가까운 적"), GetHealth(OnLine), 850.f);
+	TestEqual(TEXT("찌르기: 화면 밖(3800) 적도"), GetHealth(FarOnLine), 850.f);
+	TestEqual(TEXT("찌르기는 좁다: 옆 220은 안 맞음"), GetHealth(WindOnly), 1000.f);
+	int32 Thrusts = 0;
+	for (TActorIterator<AUltimateThrust> It(TW.World); It; ++It)
+	{
+		++Thrusts;
+		TestTrue(TEXT("광선을 감싸는 소닉붐 고리"), It->GetRingCubeCount() > 0);
+	}
+	TestTrue(TEXT("진공참 효과"), Thrusts >= 1);
+	TestFalse(TEXT("찌르면 별빛은 사라진다"), Ultimate->AreMotesVisible());
+	TestTrue(TEXT("찌르며 앞으로 내지른다"), Ultimate->GetWeaponOffset().X > 50.f);
+	TestTrue(TEXT("찌르기와 함께 소리가 돌아오기 시작"), Ultimate->GetDuckVolume() < 0.5f);
+
+	// 5) 0.5초 뒤: 강력한 풍압 (넓은 직선, 후속타)
+	Step(0.55f);
+	TestEqual(TEXT("풍압: 선 위 적에게 후속타"), GetHealth(OnLine), 770.f);
+	TestTrue(TEXT("찌른 뒤 화면 연출은 빠르게 걷힌다 (회색 띠가 남지 않음)"), Ultimate->GetFocusWeight() < 0.05f);
+	TestEqual(TEXT("풍압: 옆 220도 맞음"), GetHealth(WindOnly), 920.f);
+	TestEqual(TEXT("풍압 폭 밖(700)은 안 맞음"), GetHealth(Outside), 1000.f);
+
+	// 6) 여파 (풍압 0.35초 뒤): 넓게 휩쓰는 바람과 충격파, 날아가는 파편, 파인 바닥 잔상
+	Step(0.3f);
+	TestTrue(TEXT("여파가 일어났다"), Ultimate->HasAftermathHappened());
+	TestEqual(TEXT("여파: 선 위 적"), GetHealth(OnLine), 730.f);
+	TestEqual(TEXT("여파: 옆 220 적도 (폭 650)"), GetHealth(WindOnly), 880.f);
+	int32 ScarCount = 0;
+	for (TActorIterator<AGroundScar> It(TW.World); It; ++It)
+	{
+		++ScarCount;
+		It->Advance(0.1f);
+		TestTrue(TEXT("바닥이 파인 잔상이 보인다"), It->GetOpacity() > 0.5f);
+	}
+	TestEqual(TEXT("파인 바닥 잔상 하나"), ScarCount, 1);
+	int32 Debris = 0;
+	for (TActorIterator<AMeshBurst> It(TW.World); It; ++It)
+	{
+		Debris += It->GetClass()->GetName().Contains(TEXT("Debris")) ? 1 : 0;
+	}
+	TestTrue(TEXT("돌·흙 파편이 날아간다"), Debris >= 3);
+	TestTrue(TEXT("여파 때까지 와이드 유지"), Ultimate->GetArmLengthScale() > 1.3f);
+
+	// 7) 원래 상태로 (카메라는 여파가 끝난 뒤 천천히)
+	Step(1.5f);
+	TestEqual(TEXT("끝나면 대기"), static_cast<int32>(Ultimate->GetPhase()), static_cast<int32>(EUltimatePhase::Idle));
+	TestTrue(TEXT("다시 행동 가능"), Player->CanAct());
+	TestTrue(TEXT("카메라가 돌아온다"), Ultimate->GetCameraOffset().Size() < 150.f);
+	TestTrue(TEXT("화면 연출이 꺼진다"), Ultimate->GetFocusWeight() < 0.2f);
+	TestEqual(TEXT("소리가 원래대로"), Ultimate->GetDuckVolume(), 1.f);
+	TestFalse(TEXT("게이지를 다시 채워야 한다"), Player->UseUltimate());
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTopDownAttackFacingTest, "TopDown.Content.AttackFacesCursor",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTopDownAttackFacingTest::RunTest(const FString& Parameters)
+{
+	FScopedTestWorld TW;
+	APlayerCharacter* Player = SpawnPossessedPlayer(TW, FVector(0, 0, TestZ));
+	if (!TestNotNull(TEXT("플레이어"), Player))
+	{
+		return false;
+	}
+	UCharacterMovementComponent* Movement = Player->GetCharacterMovement();
+	TestTrue(TEXT("평소에는 이동 방향을 본다"), Movement->bOrientRotationToMovement);
+
+	// 콤보: 커서(+Y) 쪽으로 돌아서 벤다. 적이 그쪽에 있으면 맞는다.
+	AActor* Dummy = TW.Spawn<ATopDownCharacterBase>(DummyClassPath, FVector(0, 250, TestZ));
+	Player->SetCursorTarget(FVector(0, 1000, TestZ));
+	Player->MeleePressed();
+	TW.Advance(0.02f);
+	Player->MeleeReleased();
+	TestTrue(TEXT("콤보: 커서 쪽을 본다"), Player->GetActorForwardVector().Equals(FVector(0, 1, 0), 0.01));
+	TestTrue(TEXT("콤보: 커서 쪽 적이 맞는다"), GetHealth(Dummy) < 100.f);
+	TestFalse(TEXT("공격 직후에는 이동 방향으로 돌지 않는다"), Movement->bOrientRotationToMovement);
+
+	// 샷건: 커서(-X) 쪽으로 쏜다
+	Player->SetCursorTarget(FVector(-1000, 0, TestZ));
+	Player->FireShotgun();
+	TestTrue(TEXT("샷건: 커서 쪽을 본다"), Player->GetActorForwardVector().Equals(FVector(-1, 0, 0), 0.01));
+
+	// 잠시 뒤에는 다시 이동 방향을 본다
+	TW.Advance(0.5f);
+	Player->Tick(0.01f);
+	TestTrue(TEXT("잠시 뒤 다시 이동 방향"), Movement->bOrientRotationToMovement);
+
+	// 차징: 누르고 있는 동안 커서를 따라 돌고, 떼면 그 방향으로 내려찍는다
+	TW.Advance(1.0f);
+	Player->MeleePressed();
+	TW.Advance(0.3f);
+	Player->SetCursorTarget(FVector(0, -1000, TestZ));
+	Player->Tick(0.01f);
+	TestTrue(TEXT("차징 중 커서를 따라 돈다"), Player->GetActorForwardVector().Equals(FVector(0, -1, 0), 0.01));
+	TestFalse(TEXT("차징 중에는 이동 방향으로 돌지 않는다"), Movement->bOrientRotationToMovement);
+	TW.Advance(0.5f);
+	Player->MeleeReleased();
+	TestEqual(TEXT("차징 공격"), static_cast<int32>(Player->GetLastMeleeAttack()), static_cast<int32>(EMeleeAttackKind::Charged));
+	TestTrue(TEXT("차징 공격도 커서 쪽"), Player->GetActorForwardVector().Equals(FVector(0, -1, 0), 0.01));
 	return true;
 }
 

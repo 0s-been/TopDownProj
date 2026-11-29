@@ -104,6 +104,12 @@ void AMeshBurst::Init(const FVector& Location, const FVector& Direction)
 		FParticle Particle;
 		const FVector2D Disc = FMath::RandPointInCircle(SpawnRadius * SizeMultiplier);
 		Particle.Location = Location + FVector(Disc.X, Disc.Y, FMath::FRandRange(-SpawnHeight, SpawnHeight) * SizeMultiplier);
+		if (SpawnAlongLength > 0.f || SpawnHalfWidth > 0.f)
+		{
+			const FVector Flat = Dir.GetSafeNormal2D().IsNearlyZero() ? FVector::ForwardVector : Dir.GetSafeNormal2D();
+			const FVector Side = FVector::CrossProduct(FVector::UpVector, Flat);
+			Particle.Location += Flat * FMath::FRandRange(-0.5f, 0.5f) * SpawnAlongLength + Side * FMath::FRandRange(-SpawnHalfWidth, SpawnHalfWidth);
+		}
 		Particle.Velocity = Velocity;
 		Particle.Spin = FRotator(FMath::FRandRange(-720.f, 720.f), FMath::FRandRange(-720.f, 720.f), 0.f);
 		Particle.SizeScale = (PresetSizes.Num() > 0 ? PresetSizes[i] : FMath::FRandRange(0.7f, 1.3f)) * SizeMultiplier;
