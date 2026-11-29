@@ -15,7 +15,10 @@ public class TopDownUEProj : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" });
 
 		// AIModule: 적 AI 컨트롤러(AAIController, SetFocus)
-		PrivateDependencyModuleNames.AddRange(new string[] { "AIModule" });
+		// UMG, Slate, SlateCore: 위젯 기반 클래스와 WidgetComponent
+		// ModelViewViewModel, FieldNotification: HUD ViewModel (MVVM)
+		// EngineCameras: 카메라 쉐이크 Perlin 패턴
+		PrivateDependencyModuleNames.AddRange(new string[] { "AIModule", "UMG", "Slate", "SlateCore", "ModelViewViewModel", "FieldNotification", "EngineCameras" });
 
 		// Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });

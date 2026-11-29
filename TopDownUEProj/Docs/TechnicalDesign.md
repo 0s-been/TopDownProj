@@ -75,7 +75,7 @@
   - 두 반지름에 대상의 캡슐 반지름을 더한다. 중심점만 보면 몸이 걸쳐 있어도 빗나가기 때문이다.
   - 한 액터가 여러 컴포넌트로 겹쳐도 한 번만 맞도록 중복을 없앤다.
   - 컨트롤러는 입력 처리 **전에** 조준을 갱신한다. 그래야 클릭한 프레임의 커서 방향으로 공격이 나간다.
-- **산탄**: 부채꼴을 균등하게 나눈 라인 트레이스 N발(히트스캔). 벽(WorldStatic/Dynamic)에 막히고 Pawn에 맞는다. 데미지는 발마다 준다. 시작점은 캡슐 바깥이다.
+- **산탄**: 부채꼴을 균등하게 나눈 N발. 처음에는 라인 트레이스(히트스캔)였고, 플레이 테스트 피드백으로 탄피 모양 투사체 + 부채꼴 폭발로 바꿨다(6단계 절 참고). 데미지는 발마다 준다. 시작점은 캡슐 바깥이다.
 - **대시는 `FRootMotionSource_ConstantForce`(Override)로 한다.** `LaunchCharacter`는 캐릭터를 Falling 상태로 만들고, 착지 마찰 때문에 거리가 들쭉날쭉하다. RootMotionSource는 정해진 시간 동안 속도를 덮어쓰므로 거리가 일정하다. 벽 충돌은 CharacterMovement가 평소대로 처리한다. 끝날 때 속도를 걷기 최고 속도로 잘라서 미끄러지지 않게 한다. 대시 중에 사망하면 RootMotionSource를 먼저 제거한다.
 - **대시는 속도 곡선으로 급가속·급감속한다** (플레이 테스트 피드백: 등속 대시가 밋밋함, 거리 2배). 거리 600cm, 0.25초.
   - 엔진의 `StrengthOverTime` 곡선을 쓴다. 엔진이 매 프레임 "최고 속도 × 곡선(진행도)"를 적용한다.
@@ -163,6 +163,383 @@
 - 적에게 맞아 HP 90 → 재확인이 아이템을 주워 HP 100 (로그: `회복 아이템 획득: ... +10 (HP 100/100)`. 최대치에서 잘려 +10).
 - 수명과 구분하려고 확인할 때만 수명을 0으로 두었고, 끝난 뒤 10초로 되돌렸다.
 
+## 5단계: UI
+
+### 화면 구성 (사용자 요구사항 → 구현)
+| 요구 | 구현 |
+|---|---|
+| 몬스터·캐릭터 머리 위 HP바 | `ATopDownCharacterBase::OverheadHealth`(WidgetComponent, Screen 공간, 80×10) + `WBP_OverheadHealth`(`UOverheadHealthWidget`). 앞쪽 바 + 빨간 지연 바. 사망 시 숨김 |
+| 캐릭터 HP 왼쪽 하단 | `WBP_HUD`의 `HealthPanel` (HP 숫자 + 360×26 바 두 겹) |
+| 대시·우클릭 쿨타임 오른쪽 하단 (오버워치 스타일) | `WBP_HUD`의 `SkillPanel`. 84×84 원형 아이콘(`MI_SkillShotgun` 주황, `MI_SkillDash` 하늘)이 쿨타임 중 어두워지고 원형으로 다시 차오르며 가운데에 남은 초(1초 미만은 소수 첫째 자리). 아래에 키 라벨 |
+| 좌클릭은 캐릭터 주변 링이 채워짐 | `APlayerCharacter::MeleeRing`(WidgetComponent, World 공간, 발밑에 바닥과 나란히, 절대 회전, 지름 160cm) + `WBP_MeleeRing`(`UCooldownRingWidget`). 쿨타임 동안 시계 방향으로 채워지고, 다 차면 0.15초 뒤 숨김 |
+| 내가 때림 노랑 / 내가 맞음 빨강, 팝 | `ADamageNumberActor`(Screen 공간 위젯) + `WBP_DamageNumber`(`UDamageNumberWidget`). 0.5배 → 1.6배(0.07초) → 1배(0.2초), 0.8초 동안 위로 떠오르며 0.45초부터 투명해짐. 0.05초 안에 들어온 피해는 합산(산탄) |
+| (HANDOFF) 메인 메뉴, 일시정지, 게임 오버, 처치 수 | `WBP_MainMenu`(시작/종료), `WBP_Pause`(계속하기/메인 메뉴/종료), `WBP_GameOver`(처치 수, 다시 시작/메인 메뉴), HUD 위쪽 처치 수 |
+
+### 구조
+- **MVVM**: `UHUDViewModel`(`UMVVMViewModelBase`)이 HP, 최대 HP, 비율, 처치 수, 대시/산탄 쿨타임(남은 초, 비율)을 FieldNotify로 가진다. HealthComponent/GameState 델리게이트를 구독하고, 쿨타임은 `ATopDownHUD::Tick`이 넣어 준다.
+  - View(`UHUDWidget`)는 `AddFieldValueChangedDelegate`로 구독한다. **에디터 MVVM 바인딩 대신 C++ 구독을 쓰는 이유**: MCP로는 WBP의 MVVM 바인딩 데이터를 편집할 수 없다. 상태/표현 분리는 같다.
+  - HP바 지연 감소는 화면 연출이라 View 쪽 `FDelayedBar`(순수 구조체)가 계산한다. 피해 시 빨간 바가 0.4초 머문 뒤 초당 1.5만큼 줄고, 회복은 바로 반영한다.
+- 머리 위 HP바, 링, 데미지 숫자는 HANDOFF 방침대로 ViewModel 없이 단순 위젯이다.
+- **위젯 동작은 C++ 기반 클래스, 레이아웃은 WBP**. WBP는 이름이 맞는 위젯(BindWidget)만 가지면 된다. 버튼 클릭 연결도 C++(`NativeConstruct`)에서 한다.
+- **`ATopDownHUD`**: HUD 위젯과 ViewModel 생성, 일시정지/게임 오버 화면 띄우기. 플레이어 폰이 늦게 생길 수 있어 Tick에서 연결을 확인한다.
+- **`ATopDownPlayerController`**: 일시정지(`SetPause` + 게임+UI 입력 모드), 게임 오버(GameState `OnGameOver` 구독 → UI 전용 입력), 메인 메뉴/재시작/종료. 일시정지·게임 오버 중에는 조준 회전을 멈춘다.
+- **일시정지 키는 ESC와 P**. PIE에서는 ESC가 플레이를 끝내기 때문이다. Enhanced Input에서 일시정지 중 동작은 바인딩이 아니라 IA 에셋의 `bTriggerWhenPaused`로 정한다.
+- **메인 메뉴**: `L_MainMenu` 맵(World Settings의 GameMode = `BP_MainMenuGameMode`, 폰 없음) + `AMainMenuPlayerController`(UI 전용 입력). 시작 버튼 → `L_Arena`.
+- **`M_RadialProgress`**(UI 도메인, 반투명): Custom 노드 하나로 원형 채움을 그린다. 파라미터 `Progress`(채움 0~1, 12시부터 시계 방향), `Inner`/`Outer`(0이면 원, 0.8이면 링), `Dim`(안 채워진 부분 밝기), `Color`. 텍스처가 없어 용량 영향이 거의 없다. 링과 스킬 아이콘이 같이 쓴다.
+
+### 검증하며 고친 것
+- `RestartLevel`이 `APlayerController`의 콘솔 명령 UFUNCTION과 이름이 겹쳐 UHT 에러 → `RestartGameLevel`로 변경
+- 메인 메뉴의 UI 전용 입력 모드가 포커스를 줄 수 없는 위젯에 포커스를 주려 해서 에러 → `SetIsFocusable(true)`
+- MCP로 배열·구조체 프로퍼티를 바꿀 때 "기존 항목을 바꾸면서 크기도 바꾸면" 거부된다. 기존 항목은 읽은 값 그대로 두고 뒤에 추가해야 한다(IMC 매핑, Custom 노드 입력).
+
+### PIE 확인 (MCP Slate 위젯 트리)
+- 메인 메뉴 글자(제목, 시작, 종료)가 화면에 떠 있고, "시작" 버튼을 MCP로 클릭하자 `L_Arena`가 로드됨. 메뉴는 UI라서 MCP 클릭이 동작한다(게임 입력과 다름)
+- 아레나: 처치 수, 스킬 라벨, 머리 위 HP바(플레이어 + 적)가 떠 있음. 플레이어가 맞자 HP 숫자가 "0 / 100"까지 갱신되고, 사망하자 게임 오버 화면("게임 오버", "처치 수: 0")이 뜸
+- 일시정지는 키 입력을 MCP로 흉내 낼 수 없어서 PIE로는 확인하지 못했다. 입력 연결(키 매핑, `bTriggerWhenPaused`, 컨트롤러 연결)은 자동화 테스트로 확인한다.
+
+## 6단계: 사운드·이펙트·타격감
+
+### 클래스와 에셋
+| 이름 | 위치 | 역할 |
+|---|---|---|
+| `UHitReactionComponent` | `Combat/` | 히트 플래시, 경직, 약한 넉백, 카메라 쉐이크, 피격음. 캐릭터 베이스가 보유 |
+| `UTopDownHitShake` | `Combat/` | Perlin 패턴 카메라 쉐이크 (0.15초, 위치 3cm·회전 0.4도). 세기는 DamageType 배율 |
+| `AShotgunPellet` | `Combat/` | 산탄 한 발. 탄피 모양 투사체(속도 4000, 사거리 3000). 적에게 맞으면 그 지점 뒤쪽으로 부채꼴 폭발 판정 |
+| `AShotgunBlast` | `Combat/` | 부채꼴 폭발의 시각 효과: 퍼지는 충격파 평면 + 파편 10개(InstancedStaticMesh). 판정 없음 |
+| `USlashArcWidget` | `UI/` | 근접 베기 호. 발밑 월드 위젯이 판정 반타원 크기로 옆 → 앞 → 반대 옆을 0.08초에 훑음 |
+| `M_Character` | `Content/Character/` | 캐릭터 공용 머티리얼. `Color`, `HitFlash`(흰색 발광), `Glow`(색 발광). 플레이어·적 MI의 부모 |
+| `M_Tracer` | `Content/Combat/` | Unlit 반투명. `Color`, `Opacity`. 폭발 파편에 사용(InstancedStaticMesh 사용 플래그 켬) |
+| `M_BlastSector` | `Content/Combat/` | Unlit 반투명, 깊이 테스트 끔. 월드 좌표로 부채꼴을 계산(`Apex`, `Dir`, `Radius`, `CosHalf`, `Expand`, `Opacity`, `Color`) |
+| `MI_Shell` | `Content/Combat/` | 탄피(황동색, `M_Character` 자식) |
+| `MI_SlashArc`, `WBP_SlashArc`, `BP_ShotgunPellet`, `BP_ShotgunBlast` | `Content/UI`, `Content/Combat` | |
+| `SW_*` 11개 | `Content/Audio/` | 효과음 10 + BGM 루프 1 (아래) |
+
+### 타격감 (HANDOFF 3-2)
+- HealthComponent의 `OnDamaged`를 구독한다. 무적 시간 중의 공격은 `OnDamaged`가 오지 않으므로 연출도 없다.
+- **연출 묶기**: 0.05초 안에 다시 맞으면 연출(플래시, 넉백, 경직, 쉐이크, 사운드)을 건너뛴다. 데미지는 발마다 이미 들어갔다. 산탄 7발이 한 적에 맞아도 연출은 한 번이다. 데미지 숫자 합산과 같은 기준이다.
+- **히트 플래시**: 소유 액터의 메시 머티리얼을 다이내믹 인스턴스로 만들어 두고 `HitFlash`를 1 → 0으로 0.1초 동안 내린다. 플래시 중에만 Tick한다. WidgetComponent는 MeshComponent를 상속하지만 제외한다(위젯 렌더링 머티리얼은 엔진이 관리).
+- **넉백**: `LaunchCharacter`로 맞은 방향의 XY 평면만 민다. 세기는 DamageType(`DT_Melee` 250, `DT_Shotgun` 150, `DT_EnemyMelee` 350, `DT_EnemyProjectile` 300).
+- **경직**: 적만(`bApplyStagger`, 플레이어 BP는 끔 — HANDOFF: 플레이 테스트 후 결정). 경직 중 AI는 대기하고 **준비 중이던 공격을 취소**한다. 먼저 때리면 적의 공격을 끊을 수 있어 선공에 보상이 된다.
+- **카메라 쉐이크**: 맞은 쪽이 플레이어면 그 플레이어 화면, 아니면 때린 플레이어 화면. 배율로 "때릴 때(0.4~0.5) < 맞을 때(0.8~1.0)".
+- **적 공격 예고**: 준비 시작 시 `Glow`를 켜고 예고음을 낸다. 판정/발사·취소·사망 시 끈다.
+
+### 이펙트 (HANDOFF의 Niagara 대신 메시/머티리얼로)
+- 이유: MCP로 Niagara 시스템을 구성하는 것보다 단순하고, 자동화 테스트로 개수·길이를 확인할 수 있다. 파티클 시스템이 없어 셰이더/용량 부담도 적다.
+- 산탄: 아래 "산탄 투사체와 부채꼴 폭발" 참고. 처음에는 히트스캔 + 궤적 메시였으나 플레이 테스트 피드백으로 투사체로 바꿨다.
+- MCP에 Niagara 도구가 있음을 확인한 뒤에도 폭발 파편은 C++ InstancedStaticMesh로 유지했다. 개수(10)가 적어 드로우콜 1개로 충분하고, 테스트로 확인할 수 있다.
+- 근접: `M_RadialProgress`에 `Start` 파라미터를 추가해(`a = frac(각도 - Start)`) 0.25(옆)부터 `Progress` 0 → 0.5로 반원을 훑는다. 위젯 세로축이 캐릭터 앞쪽을 향하게 눕혀 놓았고, 크기를 판정 반타원(좌우 400 × 앞뒤 800)에 맞춰서 "어디까지 닿는지"가 보인다.
+
+### 사운드 (HANDOFF의 MetaSound 대신 합성 WAV)
+- 이유: MCP에 MetaSound 그래프 편집 도구가 없다. 대신 C#(PowerShell `Add-Type`)으로 사인파·노이즈·엔벨로프를 합성해 WAV를 만들고 `UnrealEditor-Cmd -run=ImportAssets -importsettings=<json>`으로 가져왔다. "절차적으로 만든다"는 취지는 같다. 합성 스크립트: `Tools/SynthAudio.ps1`.
+- 22,050Hz 모노. 효과음은 각 3~17KB, BGM(16초 루프, Am-F-C-G)은 쿡 후 약 144KB.
+
+| 에셋 | 쓰는 곳 |
+|---|---|
+| `SW_Melee` | 플레이어 근접, 근거리 적 공격 |
+| `SW_Shotgun`, `SW_Dash` | 플레이어 산탄, 대시 |
+| `SW_HitEnemy`, `SW_HitPlayer` | HitReaction 피격음 |
+| `SW_EnemyWindup`, `SW_EnemyShoot`, `SW_EnemyDeath` | 적 공격 예고, 원거리 발사, 사망(플레이어 사망에도) |
+| `SW_Pickup`, `SW_UIClick` | 회복 아이템, 메뉴 버튼(UI 사운드라 일시정지 중에도 재생) |
+| `SW_BGM_Loop` | 게임(볼륨 0.4, 게임 오버 시 1.5초 페이드아웃), 메인 메뉴 |
+
+### 산탄 투사체와 부채꼴 폭발 (플레이 테스트 피드백 반영)
+- 요청: 레이를 쏘던 궤적 그대로 탄피 모양 투사체를 발사, 사거리 3배(1000 → 3000), 적에게 맞으면 피격 지점 뒤로 피자 조각 모양 폭발 판정과 시각 효과.
+- **발사**: 방향은 예전 레이와 같다(40도 부채꼴을 7등분). `SpawnActorDeferred`로 데미지·방향·사거리를 넣은 뒤 스폰한다. 사거리는 수명으로 정한다(3000 / 4000 = 0.75초). `AActor::BeginPlay`가 `InitialLifeSpan`으로 수명을 다시 정하므로 `SetLifeSpan`만으로는 안 되고 `InitialLifeSpan`을 바꾼다.
+- **충돌**: 적 탄(`AProjectile`)과 같다. Pawn과 Overlap, WorldStatic(벽)과 Block, WorldDynamic은 무시(탄끼리 부딪히지 않고 템플릿 바닥에 걸리지 않게). 맞는 폭이 캡슐 + 탄 반지름 10이라 예전 레이보다 조금 넓다(200cm 앞 대상에 3발 → 5발).
+- **폭발 판정**: 맞은 지점을 꼭짓점으로, 진행 방향으로 반지름 350, 반각 30도(합쳐서 60도)의 부채꼴. 구 겹침으로 모은 뒤 각도·거리로 거른다(엔진에 부채꼴 쿼리가 없음). 대상의 캡슐 반지름만큼 여유를 준다. 직접 맞은 적은 제외(한 발로 두 번 맞지 않게). 폭발 데미지 4, DamageType은 산탄과 같다. 판정은 `AShotgunPellet::IsInBlastSector` 하나로 하고 테스트도 이 함수를 쓴다.
+- **의도**: 적이 몰려 있을 때 앞의 적을 맞히면 뒤의 적까지 정리된다. 산탄을 "몰려 있을 때 쓰는 기술"로 만들어 근접(단일·근거리)과 역할을 나눈다.
+- **시각 효과**: `M_BlastSector`가 판정과 같은 숫자(꼭짓점, 방향, 반지름, cos 반각)로 부채꼴을 그리므로 보이는 범위가 곧 맞는 범위다. 0.12초 동안 바깥으로 퍼지고(앞쪽 테두리가 밝음) 0.35초에 사라진다. 파편 10개가 부채꼴 안쪽으로 튀며 작아진다. 깊이 테스트를 꺼서 적 몸에 가려지지 않는다.
+- 수치(`Speed`, `BlastRadius`, `BlastHalfAngle`, `BlastDamage`)는 `BP_ShotgunPellet`에서, 사거리·발당 데미지는 `BP_PlayerCharacter`에서 조정한다. 폭발음은 지금 `SW_EnemyDeath`를 재사용한다.
+- 테스트 월드에서는 이동 컴포넌트가 첫 프레임 뒤로 Tick하지 않아서, 테스트는 탄을 비행 속도대로 스윕 이동시킨다(`StepPellets`). 겹침 이벤트로 판정이 일어나는 경로는 실제와 같다.
+
+### 플레이 테스트에서 나온 버그와 원인
+| 증상 | 원인 | 수정 |
+|---|---|---|
+| 게임 시작 시 HUD HP가 0 | PIE에서 HUD가 플레이어보다 먼저 BeginPlay되어, HealthComponent가 체력을 채우기 전 값(0)을 읽고 구독함. 채울 때 알림이 없었음 | `UHealthComponent::BeginPlay`에서 `OnHealthChanged`를 한 번 보냄. PIE 시작 직후 "100 / 100" 확인 |
+| 피격 플래시가 안 보임 | 캐릭터 MI들의 부모가 저장 파일에서는 여전히 `BasicShapeMaterial`이었음. MCP `set_parent`는 메모리만 바꾸고 패키지를 dirty로 표시하지 않아 저장이 건너뛰어짐. `HitFlash` 값은 MID에 들어가지만 그 값을 쓰는 머티리얼이 없었음 | `ObjectTools.set_properties`로 `parent`를 써서(dirty 표시됨) 저장. 테스트가 "베이스 머티리얼이 `M_Character`인지"까지 확인 |
+| 좌클릭 링이 안 보임 | 위젯이 준비 상태에서 **자기 자신**을 Collapsed로 숨김 → Slate가 숨은 위젯의 NativeTick을 부르지 않아 다시 나타날 수 없음 | 위젯이 아니라 내부 이미지만 숨김(`SlashArcWidget`도 같은 방식으로 정리). 월드 위젯 블렌드를 Transparent로 바꿔 흐린 부분과 페이드가 보이게 함 |
+
+### PIE 확인
+- 아레나에서 적이 플레이어를 공격해 사망할 때까지 실행: 게임 코드·머티리얼·사운드·위젯 관련 에러/경고 없음.
+
+## 콘텐츠 추가 1차: 적 2종, 근접 콤보·차징·대시 베기
+
+### 적
+- **구조는 그대로**: 새 파생 클래스 없이 `EEnemyAttackType`에 `Brute`를 추가하고 `UEnemyData`에 패턴 수치를 넣었다. 러너는 기존 `Melee` 타입에 데이터와 BP만 새로 만들었다. 상속 한 단계 규칙과 "적 차이는 데이터로" 방침을 지키기 위해서다.
+- **패턴 선택은 적이 한다**: AI는 `TryStartAttack(Target)`만 부르고, 어떤 공격을 쓸지(거리, 패턴별 쿨다운)는 `AEnemyBase::ChoosePattern`이 고른다. 선택 규칙이 적 종류의 데이터에 묶여 있어서다. AI는 "공격 중이면 기다리고, 못 쓰면 `GetStopDistance()`까지 다가간다"만 안다.
+- **엘리트 돌진**: 기를 모으기 시작할 때 방향을 고정한다(그때의 플레이어 방향). 그래서 바닥 예고를 보고 옆으로 비키면 피할 수 있다. 달리기는 플레이어 대시와 같은 `RootMotionSource_ConstantForce`(시간 = 거리 / 속도). 달리는 동안 매 프레임 몸끼리 닿는 거리(두 캡슐 + `ChargeHitRadius`)를 보고 한 번만 맞힌다. 달리는 동안 슈퍼아머(`IsStaggered` false, `CancelAttack` 무시). 기를 모으는 동안과 달리는 동안 AI가 포커스를 풀어 몸이 돌지 않는다(`ShouldFaceTarget`).
+- **엘리트 내려찍기**: 자기 중심 원(`SlamRadius` + 대상 캡슐 반지름). 바깥쪽으로 밀어낸다.
+- **경직 저항**: `UHitReactionComponent`에 `StaggerScale`, `KnockbackScale`을 추가했다(엘리트 0.4, 0.25). 경직은 짧지만 0이 아니라서, 기를 모으는 중에 때리면 여전히 끊을 수 있다.
+- **바닥 예고 `AAreaIndicator`**: 원/직사각형, 예고(안쪽이 차오름)/섬광(사라짐) 두 모드. `M_AreaIndicator`가 월드 좌표로 모양을 계산하고, 판정 코드와 같은 숫자를 넘긴다(보이는 범위 = 맞는 범위). 엘리트 예고, 내려찍기 충격, 플레이어 대시 베기 궤적이 같은 클래스를 쓴다.
+- **스폰 규칙**: `FEnemySpawnEntry`에 `SpawnCooldown`(게임 시작부터 센다), `MaxAlive`(종류별 동시 최대), `GroupSize`(무리)를 추가했다. GameMode가 종류별 살아 있는 수와 다음 스폰 가능 시각을 기록한다. 기존 근거리·원거리 항목은 기본값(제한 없음, 1마리)이라 동작이 그대로다.
+- 수치: `DA_EnemyBrute`(HP 220, 속도 250, 돌진 0.5초/2200cm/s/1200cm/20, 내려찍기 0.8초/330cm/25), `DA_EnemyRunner`(HP 18, 속도 560, 준비 0.25초, 데미지 5). 타격감은 `DT_EliteCharge`(넉백 900), `DT_EliteSlam`(넉백 700, 쉐이크 1.6).
+
+### 플레이어 좌클릭
+- **입력**: `IA_MeleeAttack`의 `Started` → `MeleePressed`, `Completed`/`Canceled` → `MeleeReleased`. 공격은 뗄 때 나간다. 누른 시간이 `ChargeTime`(0.6초) 이상이면 차징 공격, 아니면 콤보 공격. 짧은 클릭과 구분하려고 `ChargeVisibleDelay`(0.15초)가 지나야 차징 표시와 이동 감속이 시작된다.
+- **콤보**: `ComboIndex` 0 → 1 → 2 → 0. 마지막 공격에서 `ComboResetTime`(0.9초)이 지나면 1타로. 1·2타는 같은 반타원 판정(`ApplyEllipseDamage`)이고 베기 호만 반대 방향으로 훑는다. 3타는 원 판정(`ApplyCircleDamage`, 반지름 380, 데미지 2배)이고 호가 한 바퀴 돈다. 3타 뒤 쿨타임 0.7초로 리듬을 준다.
+- **차징**: 반타원 반지름 1.5배, 데미지 2.5배. 넉백 3배·경직 2배는 `DT_MeleeCharged`(750, 0.5초)에 둔다(타격감 수치는 DamageType에 모은다는 규칙). 다 차면 `SW_ChargeReady`와 몸 발광(`Glow`). 발밑 링이 차징 진행도를 보여 주고 다 차면 주황색으로 바뀐다. 대시하면 차징을 버린다.
+- **대시 베기**: 대시 중 누르는 순간 바로 나간다(대시가 0.25초라 떼기를 기다리면 놓친다). 대시 시작점에서 대시 방향으로 `DashDistance` 선분, 양옆 130cm(+ 대상 캡슐). 대시 한 번에 한 번. 바닥에 하늘색 베인 자국(`AAreaIndicator` 섬광) + `SW_DashSlash`.
+- **베기 호**: `USlashArcWidget::Play(Start, Sweep, bReverse, SweepTime, Color)`. 역방향은 호의 끝을 고정하고 시작점을 거꾸로 당긴다. 공격마다 위젯 크기를 판정 범위에 맞춘다(`SetDrawSize`).
+- UI 링 비율이 맞도록 `GetSkillCooldownDuration(Melee)`는 마지막에 쓴 쿨타임(0.4 / 0.7)을 돌려준다.
+
+### 에셋과 용량
+- 새 에셋: `M_AreaIndicator`, `BP_AreaIndicator`, `DT_MeleeCharged`, `DT_EliteCharge`, `DT_EliteSlam`, `DA_EnemyBrute`, `DA_EnemyRunner`, `MI_EnemyBrute`, `MI_EnemyRunner`, `BP_EnemyBrute`, `BP_EnemyRunner`, 합성 효과음 7개(`SW_SpinSlash`, `SW_ChargeReady`, `SW_ChargedSlash`, `SW_DashSlash`, `SW_EliteWindup`, `SW_EliteCharge`, `SW_EliteSlam`, 합계 약 0.12MB).
+- 텍스처·메시 추가 없음(기본 도형). 용량 영향은 1MB 미만으로 예상(패키징으로 다시 재지는 않음).
+
+## 콘텐츠 추가 2차: 발밑 링, 샷건 조정, 무기 모델
+
+### 발밑 링 재사용
+- 콤보가 생기며 근접 쿨타임(0.4초) 표시는 의미가 없어졌다. 쿨타임 표시는 없애고 두 가지를 보여 준다:
+  - 차징 중: 진행도 한 원(다 차면 주황).
+  - 콤보 1·2타 뒤: 3칸 중 친 칸 수. `GetComboWindowRatio()`(콤보가 끊길 때까지 남은 비율)만큼 불투명도가 1 → 0.25로 줄어든다.
+  - 플레이어가 "지금 한 번 더 누르면 회전 베기"를 읽을 수 있게 하기 위해서다.
+- 칸 나눔은 `M_RadialProgress`에 `Segments`(0이면 끔) 하나만 추가했다(`frac(a × Segments)`의 양 끝을 틈으로 비움). 같은 머티리얼을 쓰는 HUD 스킬 아이콘은 기본값 0이라 영향이 없다.
+
+### 샷건
+- 탄 12(2배), 폭발 8(2배), 쿨타임 5초. 한 번 쓰면 오래 기다리는 대신 확실히 정리하는 기술로 바꿨다.
+- 소리: `SW_Shotgun`(크랙 + 넓은 폭발 + 깊은 저음, 0.55/0.68/0.76초에 작아지는 탄피 금속음 세 번), `SW_ShotgunBlast`(짧은 크랙 + 낮게 떨어지는 노이즈 + 58→26Hz 저음).
+- 폭발음 중복 방지: 한 발사에서 여러 탄이 동시에 맞으면 같은 소리가 겹쳐 지나치게 커진다. 0.05초 안의 폭발음은 하나만 낸다(시각 효과는 맞은 자리마다).
+
+### 무기 모델과 연출
+- 모델: 기본 도형(큐브·원기둥·구)을 레벨에 배치하고 `SceneTools.merge_actors`로 합쳐 `SM_Sword`(약 150cm, 손잡이 기준), `SM_Shotgun`(약 155cm)을 만들었다. 색은 `M_Character` 자식 MI(`MI_WeaponBlade/Dark/Wood/Gold`)라서 피격 플래시와 차징 발광을 몸과 같이 받는다. 합친 메시의 피벗은 첫 액터 위치라, 손잡이 위치에 작은 기준 큐브를 첫 번째로 두었다.
+- 컴포넌트: `VisualPivot`(발밑, 몸 기울기) ⊃ `WeaponPivot`(몸 중심, Yaw) ⊃ `WeaponMesh`, 그리고 `ShotgunPivot`(가슴 앞, Pitch) ⊃ `ShotgunMesh`. BP에서 붙인 몸 메시는 BeginPlay에서 `VisualPivot` 아래로 옮긴다(월드 위치 유지). 캡슐은 그대로라 이동·판정에 영향이 없다.
+- 휘두르기: 베기 호와 같은 방향(호 머티리얼의 각도를 캐릭터 기준으로 풀면 1타는 오른쪽 +90 → 왼쪽 -90). 2타는 반대, 3타는 180 → -180 한 바퀴, 차징 +90 → -90, 대시 베기 +100 → -100. ease-out으로 휘두르고 0.06초 멈춘 뒤 0.15초에 평소 자세(40도)로 돌아온다.
+- 샷건: 쏘면 0.55초 동안 검 대신 샷건이 보인다. 반동 진행도는 0.06초에 최대, 0.35초에 걸쳐 복귀. 몸은 40도, 총구는 몸 기울기를 더해 80도까지 들린다(`RecoilBodyPitch`, `RecoilMuzzlePitch`).
+- 자세는 시간의 함수(`GetWeaponYaw`, `GetRecoilAlpha`, `IsShotgunModelShown`)로 계산하고 Tick의 `ApplyVisualPose`가 적용만 한다. 테스트 월드처럼 그리지 않는 환경에서도 같은 값을 검증할 수 있다.
+- 용량: 메시 2개(약 100KB), MI 4개, 사운드 2개(약 45KB).
+
+### 무기 연출 버그 수정과 검 교체 (플레이 테스트 피드백)
+| 증상 | 원인 | 수정 |
+|---|---|---|
+| 검이 안 움직이고, 샷건 반동이 없고, 쏜 뒤 샷건을 계속 듦 | `ATopDownCharacterBase`가 액터 Tick을 끄는데(이벤트로만 동작) 플레이어가 그대로 물려받아 `Tick`이 한 번도 불리지 않았다. 차징 완료 소리·발광도 같은 이유로 안 나왔다. 테스트는 "시간의 함수" 값만 확인해서 놓쳤다 | 플레이어 생성자에서 Tick을 켬. 테스트가 `bCanEverTick`과 "Tick 뒤 컴포넌트에 실제로 적용됐는지"(무기 축 회전, 샷건 숨김)까지 확인 |
+| 공격 직후 커서를 돌리면 판정과 베기 호·검의 방향이 다름 | 판정은 클릭한 순간의 방향인데, 베기 호와 검은 캐릭터에 붙어 있어 커서를 따라 돌았다 | 베기 호와 무기 축을 절대 회전으로 바꾸고, 공격할 때 그 방향(`SwingBaseYaw`)에 고정. 휘두른 뒤에는 지금 바라보는 방향의 평소 자세로 돌아온다. 캐릭터 회전을 잠그는 방법도 있지만 조준 반응성을 지키려고 연출만 고정했다 |
+
+- 검 교체: 소설 『눈물을 마시는 새』에서 케이건 드라카가 쓰는 검 **바라기**를 기본 도형으로 만들었다.
+  - 원작 설정: 별철로 만든 쌍신검. 한 손잡이에 두 칼날이 날을 마주 보고 나란히 붙어 있고, 코등이와 손잡이는 각각 약 30cm.
+  - 구성: 칼날 120cm 두 개(간격 22cm), 코등이 30cm, 손잡이 30cm, 폼멜, 다이아몬드형 칼끝.
+  - 색은 어두운 푸른 강철 `MI_WeaponStarIron`이다.
+  - 메시를 `SM_Baragi`로 바꾸고, 참조가 없어진 `SM_Sword`, `MI_WeaponBlade`, `MI_WeaponGold`는 지웠다.
+
+## 아트·사운드 개편: 모델, 쿼드바렐 샷건, 다크 사운드, 픽셀 초원
+
+### 모델 (기본 도형 + `merge_actors`)
+- 캐릭터마다 메시 하나로 합쳤다: `SM_Player`, `SM_EnemyMelee`, `SM_EnemyRanged`, `SM_EnemyRunner`, `SM_EnemyBrute`. 첫 부품으로 아주 작은 큐브를 캡슐 중심에 두어 메시 피벗 = 캡슐 중심. 그래서 BP의 `BodyMesh`는 메시만 바꾸고 위치 0, 스케일 1, 머티리얼 덮어쓰기 없음(메시의 슬롯별 MI를 그대로 쓴다).
+- 머리와 몸통을 나누고 눈을 머리 앞에 달아, 예전의 "앞쪽 표시 큐브"(`FacingMesh`)는 숨겼다.
+- 모든 부품 머티리얼이 `M_Character` 자식이라 피격 플래시와 공격 예고 발광을 몸 전체가 같이 받는다(`HitReactionComponent`가 메시의 모든 슬롯에 MID를 만든다).
+- 플레이어 망토는 몸 뒤의 얇은 판(약간 뒤로 기울임)이다. 천 물리를 쓰지 않는다(요청: 망토 느낌만).
+- 쿼드바렐 샷건 `SM_QuadShotgun`: 2×2 총열(지름 16cm), 황동 띠 두 줄, 총구 덮개, 나무 손잡이·개머리판, 약 160cm(캐릭터 키 176cm보다 조금 작게, 과장). 바라기는 메시를 바꾸지 않고 `WeaponMesh` 스케일 2로 두 배(약 300cm).
+
+### 사운드 (다크 판타지 스타일로 전면 교체)
+- `Tools/SynthAudio.ps1`에 슈뢰더 리버브(콤 4 + 올패스 2), 비배음 금속 울림(`Metal`), 2단 저역 통과 노이즈를 추가했다. 모든 효과음은 잔향을 거친다.
+- 방향: 높은 전자음 → 30~140Hz 저음 충격, 무거운 바람, 쇠 울림. 아이템·UI도 밝은 띵동 대신 낮은 종·둔한 두드림.
+- 샷건 발사 = 저음 폭발(62→24Hz 쿵 + 어두운 폭발 노이즈) + 짧은 총성 크랙 + 낮은 탄피 금속음 세 번.
+- BGM: 16초 루프의 어두운 앰비언트(A1+E2 드론, Am↔F 패드, 8초마다 낮은 종, 바람). 이음매가 없도록 모든 지속음 주파수를 16초에 정수 주기로 맞추고, 잔향·종 여운은 루프 앞으로 접어 넣었다(`Fold`).
+- 다시 가져오면 `SW_BGM_Loop`의 `bLooping`이 꺼진다. 가져온 뒤 다시 켠다(`TopDown.Feedback.AssetsWired`가 확인).
+
+### 바닥 (픽셀 초원)
+- `M_PixelGround`: 월드 좌표를 12cm 칸으로 끊고(`floor(WP / PixelSize)`), 칸마다 해시로 풀색 3단계 중 하나를 고른다. 흙 무더기는 칸 좌표의 값 노이즈 두 겹(16칸, 5칸 단위)을 문턱값(`DirtAmount`)으로 자른다. 칸 단위라 경계가 계단처럼 픽셀로 보인다. 텍스처 없음.
+- `AGroundDecorator`(C++, BP `BP_GroundDecorator`): 잔디 잎(4cm 각기둥, 높이 10~26cm, 진한/밝은 초록)과 야생화(줄기 + 7cm 꽃송이, 흰색·노랑·보라)를 InstancedStaticMesh 5개로 뿌린다. 잎 약 11,000개, 꽃 약 1,300개지만 드로우콜은 5개.
+  - 배치는 `OnConstruction`에서 고정 시드로 만든다: 에디터에서 바로 보이고 게임에서도 같다. MCP로 폴리지 툴을 쓸 수 없어서 이 방식을 택했다.
+  - 충돌·그림자 없음, 6000cm 밖은 그리지 않음. `M_Character`에 InstancedStaticMesh 사용 플래그를 켰다(쿡 빌드에서 기본 머티리얼로 바뀌지 않게).
+- 용량: 메시 6개와 MI 10개, 머티리얼 1개로 1MB 미만. 사운드는 잔향 꼬리로 길어져 합계 약 1.3MB(BGM 약 0.7MB).
+
+## 플레이 피드백: 야외 사운드, 차징 파도, 샷건 2연발
+
+### 사운드 공간감
+- 문제: 초원 맵인데 BGM과 효과음이 동굴처럼 울렸다(잔향 Mix 0.3~0.5, Room 0.5~0.85, BGM의 종소리).
+- 수정: `Save`에서 소리별 잔향 값에 `OutdoorMix`(0.28)를 곱하고 Room을 0.22로 제한했다. 소리 사이의 상대적인 차이는 유지된다.
+- BGM: 종과 긴 잔향을 빼고, 류트풍 튕김(`Pluck`: 배음별 감쇠) 아르페지오 Am-F-C-G + 베이스 퉁김 + 작은 드론 + 바람으로 바꿨다. 잔향 0.18/0.35.
+- 합성 스크립트는 새 PowerShell 프로세스로 돌린다. 같은 세션에서 `Add-Type`을 다시 부르면 바뀐 C# 정의가 반영되지 않는다.
+
+### 차징 공격: 파도 3번
+- 범위: 앞 400 × 2.25 = 900, 좌우 200 × 3 = 600 (요청: 좌우 2배, 앞 1.5배 — 이전 600/300 대비).
+- 떼는 순간의 위치·방향을 고정하고(`ChargedOrigin`, `ChargedForward`), 파도 i(0, 0.12, 0.24초)는 반타원의 (i+1)/3까지 닿는다. 이미 맞은 적은 `ChargedHitActors`로 건너뛰어 한 적은 한 번만 맞는다. 가까운 적부터 차례로 맞으니 파도가 퍼지는 것처럼 보인다.
+- 파도 진행은 `UpdateChargedWaves()`(Tick과 테스트가 호출). 파도마다 `AAreaIndicator`의 새 모양 `HalfEllipseBand`(안쪽 비율~바깥의 반타원 띠)가 번쩍이고, 카메라가 울린다(0.5, 0.75, 1.0).
+- 차징 연출: 차징 중 카메라 팔 길이 15% 단축(`ChargeZoomAlpha`, 부드럽게 보간). 빛 알갱이 20개(`ChargeMotes`, InstancedStaticMesh, `MI_ChargeMote`)가 황금각 방향에서 몸으로 빨려 들어가고(다 차면 더 빠르게), 떼면 0.35초 동안 바깥으로 터져 나간다.
+- 사운드: 떼는 순간 `SW_ChargedSlash`(압력파 + 깊은 쿵 + 첫 균열), 둘째·셋째 파도 `SW_ChargedWave`(쿵 + 무너지는 우르릉 + 흙·돌 부스러기).
+
+### 샷건 2연발
+- `ShotgunMagazine`(2)발을 `ShotgunShotInterval`(0.4초) 간격으로 쏘고, 다 쓰면 `ShotgunCooldown`(5초) 재장전. UI 쿨타임은 탄이 남았으면 연사 간격, 비었으면 재장전 시간을 보여 준다.
+- 반동 넉백: 쏠 때마다 `LaunchCharacter(-정면 × 500)`(XY만). 맞은 적의 넉백은 그대로(`DT_Shotgun`에서 조정).
+- 발사음에 가스 배출(0.22초) → 철컥 두 번(0.32, 0.43초) → 탄피 배출·낙하를 이어 붙였다.
+
+## 플레이 피드백: 샷건 탄 표시를 캐릭터 옆으로, 차징 다단 히트
+
+### 샷건 탄 표시 (`UShotgunAmmoWidget`, `WBP_ShotgunAmmo`)
+- HUD 오른쪽 아래의 샷건 슬롯을 지우고(`UHUDWidget`의 산탄 바인딩도 삭제), 대시 아이콘을 84→130으로 키웠다.
+- 캐릭터에 `ShotgunAmmoWidget`(UWidgetComponent, **Screen** 공간)을 달았다. 화면 공간이라 카메라 각도와 상관없이 항상 같은 크기로 보인다.
+- 캐릭터 오른쪽에 붙이는 방법: 위젯을 캐릭터 중심에 붙이고 Pivot을 (-0.7, 0.5)로 둔다. Pivot X가 음수면 위젯이 붙은 점의 오른쪽에 그려진다. 소켓이나 오프셋을 쓰면 캐릭터가 돌 때 함께 돌기 때문에 이 방법을 택했다.
+- 위젯 구성: Overlay > `RingImage`(재장전 진행 링, `MI_AmmoRing`) + 탄 2개. 위젯은 `Player->GetShotgunAmmo()`와 재장전 비율만 읽어 색과 링을 바꾼다(로직 없음).
+
+### 차징 다단 히트
+- 파도마다 범위 안의 대상을 **모두** 친다(이전: 한 적은 한 번만). `ChargedHitActors`는 "이번 파도에서 이미 친 대상"만 막는다.
+- 파도 간격 0.12 → 0.24초. 첫 타·파도 사운드에 돌이 깨지는 소리(`Add-StoneBreak`)를 더했다.
+
+## 플레이 피드백: 내려찍기 차징, 포격형 엘리트, 탄약 아이템
+
+### 샷건 탄 표시 다듬기
+- 크기 0.75배: 위젯 88→66, 링 88→66, 탄 15×32 → 몸통 9×14 + 밑동 9×4. 위치 z 75로 조금 위.
+- 탄은 VerticalBox(`ShellN`) > `ShellImageN`(빨강) + `ShellBaseN`(노랑, `BindWidgetOptional`). 쓴 탄은 둘 다 어둡게. 산탄 탄피처럼 보이게 하기 위한 요청이다. `Optional`로 둔 이유는 띠가 없는 레이아웃으로 바꿔도 위젯이 깨지지 않게 하려는 것이다.
+
+### 차징 공격: 내려찍기와 직사각형 구간
+- 모션: 차징 중 검이 머리 위로 올라가고(`ChargeRaisePitch` 105도, 0.2초), 떼면 0.08초 만에 바닥으로 내리찍어(`ChargeSlamPitch` -25도) 0.3초 박혀 있다가 0.22초에 걸쳐 돌아온다. 모두 시간의 함수(`GetWeaponPitch()`)라 Tick과 테스트가 같은 값을 본다. 차징·내려찍기 동안 검의 수평 방향은 공격 방향(월드 고정)이다.
+- 범위: 이전의 반타원 파도 대신 정면 직사각형(`ChargedLength` 900 × `ChargedHalfWidth` ±220)을 `ChargedWaveCount`(3)구간으로 나눈다. 파도 i는 구간 [i·300, (i+1)·300]만 친다(대상 캡슐 반지름만큼 여유). 맞은 적은 공격 방향으로 밀리므로 다음 구간에서 다시 맞을 수 있다. "스킬 방향으로 직사각형 범위가 생기고 그 범위를 기준으로 파도"라는 요청을 판정과 연출이 같은 모양이 되도록 옮긴 것이다.
+- 연출: 구간마다 `AAreaIndicator::ShowRect` 섬광 + `AShotgunBlast`(`ChargedBlastClass` = `BP_ShotgunBlast`)를 구간 시작점에서 구간 길이만큼 쏘아 충격파·파편이 앞으로 튀게 했다. 새 이펙트 에셋 없이 기존 것을 재사용해 용량이 늘지 않는다.
+- 대시해도 차징이 유지된다(`Dash()`가 `ResetMeleeCharge`를 부르지 않음). 대시로 자리를 잡고 내리찍는 운용을 위해서다.
+- 사운드: `SW_ChargeReady` 상승하는 하이톤 핑 2겹 + 반짝임. `SW_ChargedSlash` 낮은 비배음 쇠 울림(92/177Hz) + 쿵 + 흙 몸통 + 흙 파편. `SW_ChargedWave` 짧은 펑 + 터지는 공기 + 흙 파편 12개(`Add-DirtScatter`: 낮게 걸러진 짧은 노이즈를 점점 작게 흩뿌림).
+
+### 대시 베기
+- 판정 폭 `DashSlashHalfWidth` 130 → 156(1.2배). 사운드 `SW_DashSlash`는 쇳소리를 빼고 좁은 대역 바람이 밝아졌다 빠지는 "쉭" + 가는 휘파람.
+
+### 포격형 엘리트 (`EEnemyAttackType::Artillery`)
+- 새 적 클래스를 만들지 않고 `AEnemyBase`의 패턴으로 넣었다(`Mortar`, `Sprinkler`, `Laser`). 기존 엘리트와 같은 구조(데이터로 종류 구분, 상속 한 단계 규칙)를 지키기 위해서다.
+- 패턴 선택: `ArtilleryRange`(1700) 안이면 **돌아가며** 쓴다(`ArtilleryCursor`: 다음 차례부터 쿨다운이 끝난 첫 패턴). 거리로 고르는 Brute와 달리, 멀리서 쏘는 적은 거리로 나눌 이유가 없고 같은 패턴만 반복하면 단조롭기 때문이다. 멈추는 거리는 `AttackRange`(1100).
+- **곡사 포탄** `AMortarShell`(Combat/): 물리 대신 시간으로 위치를 정한다(직선 보간 + 높이 `4h·t(1-t)`). 비행 시간과 착탄 지점이 정확히 정해지므로 바닥 원 예고(`ShowCircle`, Telegraph)를 비행 시간과 딱 맞출 수 있다. 날아가는 동안은 충돌이 없고, 떨어지는 순간 원 안의 플레이어에게 한 번 데미지. 첫 발은 대상 발밑, 나머지는 `MortarSpread` 안 무작위이고 0.15초씩 늦게 떨어진다.
+- **스프링클러**: `bSprinkling` 동안 `SprinklerFireInterval`마다 `SprinklerStreams`줄기 탄(`ProjectileClass` 재사용)을 쏘고 각도를 `TurnRate × Interval`만큼 돌린다. 발사 시각을 누적해 두고 밀린 만큼 한꺼번에 처리해서 프레임이 떨어져도 탄 수가 같다. 경직(`CancelAttack`)으로 끊을 수 있다 — 파고들어 때리는 것이 답이 되도록.
+- **레이저**: 준비 시작 때 방향을 고정하고(`ShouldFaceTarget`이 false) `ShowRect` 예고. 다 차면 선(길이 1900, 폭 ±45 + 대상 반지름) 위의 플레이어에게 데미지, 넓은 섬광 + 가는 심지 섬광 두 겹으로 빔처럼 보이게 했다.
+- 에셋: `DA_EnemyArtillery`, `BP_EnemyArtillery`(BP_EnemyRanged 복제, 캡슐 48/100), `SM_EnemyArtillery`(기본 도형 병합), `MI_EnemyArtillery`, `BP_MortarShell`(구 + `MI_EyeGlow`), 사운드 5개. 스폰 테이블에 쿨다운 28초·동시 1마리로 추가.
+
+### 아이템: 공통 베이스, 자석, 외곽선, 탄약
+- `APickupBase`(Abstract)를 새로 두고 `AHealthPickup`, `AAmmoPickup`이 상속한다. 둥둥 뜨기·자석·외곽선·수명·겹침 재확인은 공통이고, 아이템별로 다른 것은 `CanApplyTo`/`ApplyTo` 두 함수뿐이다. 상속 한 단계 규칙은 캐릭터 계층에 대한 것이고, 아이템 두 종류가 같은 동작을 중복 구현하지 않게 하려고 베이스를 두었다.
+- 둥둥: `FloatRoot`를 `BobHeight`(12) × sin으로 올렸다 내린다(`BobPeriod` 1.4초). 회전은 `Rotator`가 `FloatRoot`만 돌려서 트리거(루트)는 그대로다.
+- 자석: `MagnetRadius`(320) 안이고 **먹을 수 있을 때만**(`CanApplyTo`) 플레이어 쪽으로 가속(`MagnetStartSpeed` 300, `MagnetAcceleration` 2400)하고, `CollectDistance`(70) 안이면 먹는다. 먹지 못하는 아이템(HP 가득, 탄 가득)이 따라다니며 길을 막지 않게 하기 위한 조건이다.
+- 외곽선: inverted hull. `OutlineMesh`가 `ItemMesh`와 같은 메시를 `OutlineScale`(1.1)배로 그리고, `M_Outline`(Unlit, Masked, 양면, OpacityMask = 1 - TwoSidedSign → 뒷면만 남음)으로 검은 테두리를 만든다. 포스트 프로세스 외곽선보다 싸고 아이템에만 적용된다.
+- 모양: `SM_Potion`(둥근 유리 몸통 `M_Glass` 반투명 + 프레넬, 안의 빨간 약 `MI_PotionLiquid` 약한 발광, 목, 코르크), `SM_AmmoPickup`(빨간 탄 `MI_ShellRed` 2발 + 황동 밑동). 예전 `BP_HealthPickup`의 SCS 큐브(`VisualMesh`)는 숨겼다.
+- 탄약 규칙 `APlayerCharacter::AddShotgunAmmo`: 0발(재장전 중)이면 재장전을 끝내고 탄창을 가득 채운다. 아니면 +1(상한 2). 2발이면 `CanAcceptShotgunAmmo()`가 false라 먹지 않는다.
+- 드롭: 회복약 확률(15%)이 안 나왔을 때만 탄약 확률(`AmmoDropChance` 15%)을 굴린다. 한 적이 두 개를 떨어뜨리지 않게 하기 위해서다.
+
+### 에셋과 용량 (이 라운드)
+- 새 메시 3개(기본 도형 병합, 각 수십 KB), 머티리얼 2 + MI 3, 사운드 6개 추가(16bit 모노). 새 에셋 18개 합계 약 537KB(uasset 기준)로 패키지 용량(500MB 한도) 영향은 무시할 수준이다.
+
+## 플레이 피드백: 차징 사각 파도, 밸런스, 벽 너머 숲, 숲 BGM
+
+### 차징 공격: 첫 타 + 사각 테두리 파도
+- 요청: "플레이어 앞에서 커서 쪽으로 대시 베기 범위 0.75배의 첫 판정, 이후 그 직사각형을 중심으로 더 큰 직사각형이 테두리 방식으로 파도친다." 이전 라운드의 "직사각형을 3구간으로 나눠 앞으로 파도"는 요청을 잘못 해석한 것이라 다시 만들었다.
+- 첫 타(파도 0): 플레이어 위치에서 공격 방향(캐릭터가 커서를 바라보는 방향)으로 길이 `DashDistance x ChargedFirstScale`(600 x 0.75 = 450), 반폭 `DashSlashHalfWidth x ChargedFirstScale`(156 x 0.75 = 117). 대시 수치에 묶은 이유: 요청이 "대시 공격 판정 범위의 0.75배"라서, 대시 베기를 조정하면 차징 첫 타도 같이 따라가게 했다.
+- 파도 i(1, 2): 첫 직사각형 중심(앞 225)에서 사방으로 `ChargedRingStep`(170) x i만큼 큰 직사각형. 판정은 테두리 띠만: 몸이 바깥 직사각형에 걸치고(반지름 여유), 몸 전체가 안쪽(i-1번째) 직사각형 안에 있지 않을 때. 그래서 사각형이 커지면서 플레이어 옆과 뒤까지 퍼진다.
+- 밀어내기: 첫 타는 앞으로, 파도는 중심에서 바깥으로. 맞은 적이 다음 파도의 띠로 날아가 연속으로 맞을 수 있다.
+- 표시: `AAreaIndicator`의 반타원 띠(`HalfEllipseBand`, 더는 안 씀)를 **`RectBand`**(사각 테두리 띠)로 바꿨다. `M_AreaIndicator`의 Shape 2 분기: Origin = 중심, Length/HalfWidth = 바깥 반길이/반폭, Radius = 띠 두께. 판정과 같은 숫자를 넘기므로 보이는 띠 = 맞는 띠다.
+- 폭발 효과: 첫 타는 발밑에서 앞으로, 파도는 안쪽 직사각형 네 변 가운데에서 바깥으로 4개(`AShotgunBlast` 재사용).
+
+### 밸런스
+- 적 HP 약 2.5배: 근거리 40→100, 원거리 30→70, 러너 18→40, 엘리트 220→550, 포격형 160→400. 차징 한 방(50)에 죽지 않아 첫 타 → 파도 연속 타격이 보이고, 근거리 적은 콤보 1세트(20+20+40)로도 안 죽어 위협이 남는다. 데미지 쪽이 아니라 HP를 올린 이유: 플레이어 공격 수치(콤보·차징·산탄 비율)는 손맛 조정이 끝난 상태라 건드리지 않았다.
+- 회복약 드롭 15% → 7.5% (`PickupDropChance`, C++ 기본값과 `BP_TopDownGameMode` 둘 다). 탄약 15%는 그대로.
+- 회복음 `SW_Pickup`: 낮은 종 → 전형적인 회복음(장조 아르페지오 C6-E6-G6-C7 오르골 + 차오르는 상승음 + 반짝이). 합성기에 `Bell`(정수배 부분음 종) 목소리를 추가했다.
+
+### 벽 너머 숲 (착시)
+- 목표: 흰 벽 대신 "맵이 계속 이어지는데 숲이 막고 있다"처럼 보이게. 충돌은 그대로 두고 보이는 것만 바꿨다.
+- 벽 4개(`StaticMeshActor_1~4`): `bVisible`/`bHiddenInGame` 끔, 그림자 끔. 충돌(BlockAll)은 유지.
+- `AGroundDecorator`에 벽 너머 장식을 넣었다(한 액터, 고정 시드):
+  - `OuterGround`: 아레나 바닥과 같은 `M_PixelGround`의 큰 평면(바깥 범위 + 여유)을 2.5cm 아래에 깐다. 머티리얼이 월드 좌표로 칸을 나누므로 이음매가 없다. **충돌 없음**: 적 스폰이 바닥 트레이스로 자리를 고르기 때문에, 벽 밖 바닥에 충돌이 있으면 벽 너머에 적이 생길 수 있다. 레벨에 평면 액터를 두는 방법도 해 봤는데 MCP로 바꾼 충돌 프로필이 적용되지 않아(트레이스에 계속 잡힘) C++ 컴포넌트로 옮겼다.
+  - 덤불 울타리 `HedgeDark`/`HedgeLight`: 벽선을 따라 85cm마다 3줄(안쪽 낮게 ~ 바깥 높게)의 복셀 블록 + 꼭대기 밝은 잎 뭉치. 안쪽 줄도 벽 안쪽 면(4000)보다 바깥에 놓여 플레이어와 겹치지 않는다.
+  - 고목 `Trees`(`SM_PixelTree`: 굵은 줄기·뿌리·가지 + 층진 잎 블록, 높이 약 7.5m): 벽선에서 450 이상, 서로 420 이상 떨어지게 150그루. 그림자를 켜서 울타리 너머 바닥에 숲 그늘이 진다.
+  - 바깥 잔디·꽃: 벽 바깥 ~ `OuterExtent`(7000)에도 같은 잔디와 꽃을 뿌린다.
+- 주의: 레벨에 놓인 `BP_GroundDecorator_C_0`는 새 컴포넌트의 메시를 BP 기본값에서 받지 못해(None으로 직렬화), 인스턴스에도 직접 지정했다.
+
+### 플레이어 머리 위 HP바 테두리
+- `WBP_OverheadHealth`를 복제한 `WBP_OverheadHealthPlayer`: 바 두 개에 2px 여백, 맨 위에 `Outline` 이미지(Draw As = RoundedBox, 채움 투명, 외곽선 검정 2px). 적은 기존 위젯 그대로 — 플레이어만 눈에 띄게 하려는 요청이라서다. 플레이어 `OverheadHealth` 크기 80x10 → 84x14.
+
+### BGM: 숲속 빈터 (참고: 라테일 '고목나무 숲')
+- 참고곡: 라테일 '고목나무 숲' BGM은 DINY의 「少女心」(2:17). 공식 소개에 따르면 기존 산림 음악보다 휴식 같은 느낌으로 차분하고 귀엽게 만든 곡이다. 멜로디를 옮기지 않고 그 분위기만 따른 새 곡을 합성했다.
+- F장조, 96BPM, 8마디(F - C/E - Dm - Bb - F - C - Bb - C7) = 20초 루프.
+- 악기: 오르골 주선율(`Bell`, 한 옥타브 위 겹침), 플루트(`Soft`: 비브라토·숨소리, 앞 4마디 긴 음 → 뒤 4마디 한 옥타브 아래로 따라 부름), 통기타풍 8분음 아르페지오(`Pluck`), 둥근 베이스, 옅은 현악 패드, 가벼운 킥·림·셰이커, 새소리. 잔향 0.22/0.4.
+- 다시 가져오면 `bLooping`이 꺼지므로 `SW_BGM_Loop`에 다시 켰다.
+
+### 에셋과 용량 (이 라운드)
+- 새 에셋: `SM_PixelTree` 35KB, MI 4개 각 8KB, `WBP_OverheadHealthPlayer` 30KB. BGM 558KB(16초 → 20초), 회복음 47KB. 레벨은 장식 인스턴스가 늘어 3.2MB. 합계 1MB 미만 증가로 한도 영향은 없다.
+
+## 플레이 피드백: 파도 방향, 차징 루프음, 휘청·피격 이펙트, 대시 이펙트
+
+### 차징 파도: 앞과 옆으로만
+- 파도 i의 직사각형은 뒤쪽 변을 플레이어(떼는 순간 위치)에 고정하고 앞으로 `첫 길이 + Step x i`, 양옆으로 `첫 반폭 + Step x i`. 판정 띠는 ㄷ자(앞 띠 + 양옆 띠): 몸이 바깥 직사각형에 걸치고, 앞 띠(앞쪽 거리 > 안쪽 길이 - 반지름)이거나 옆으로 안쪽 반폭을 벗어나 있을 때. 플레이어 뒤는 맞지 않는다.
+- 밀어내기: 첫 타와 앞 띠는 앞으로, 옆 띠는 그쪽 옆으로.
+- `ShowRectBand`도 같은 모양으로 바꿨다(Start = 뒤 변, Length, HalfWidth, Thickness). `M_AreaIndicator` Shape 2: `u = dot(d, f)`(0 이상), 안쪽 `u < Length - t && |v| < HalfWidth - t`를 비운다 → 뒤 변이 없는 ㄷ자.
+- 산탄의 부채꼴 폭발(`AShotgunBlast`)을 차징에서 뺐다(`ChargedBlastClass` 삭제). 판정 모양과 다른 피자 조각 모양이 보여서 범위를 헷갈리게 했다.
+
+### 차징 루프음
+- `SW_ChargeHum`: 55/110/82.5Hz 웅웅음 3개가 엇갈려 부풀었다 줄어드는 2초 루프. 세 주파수 모두 2초에 정수 주기라 이음매가 없다(그래서 잔향도 넣지 않았다). `bLooping` 켬.
+- `APlayerCharacter::UpdateChargeHum`(Tick): `IsChargingMelee()`가 참이 되면 `SpawnSoundAttached` + 0.15초 페이드 인, 끝나면 0.12초 페이드 아웃. 재생 중에는 음높이를 차징 비율에 따라 0.85 → 1.15로 올린다(`ChargeLoopPitchStart/Full`) — 소리만으로도 "모이고 있다"가 들리게.
+
+### 휘청과 피격 이펙트 (`UHitReactionComponent`)
+- 휘청: 맞으면 `BodyMesh`(이름은 `LeanComponentName`)를 발(캡슐 바닥)을 축으로 맞은 방향으로 기울인다. 축 = Up x 맞은 방향이고, 이 축으로 돌리면 윗몸이 맞은 방향(뒤)으로 넘어간다. 각도 곡선 `GetLeanAngleAt`: 0.06초 만에 `HitLeanAngle`(16도, 엘리트 BP는 8도)까지 → 코사인으로 살짝 앞으로 되튕기며 0.42초에 0. 매 틱 원래 자세(시작 때 저장한 상대 트랜스폼)에서 다시 계산하므로 오차가 쌓이지 않고, 끝나면 원래 자세로 되돌린다.
+  - 스켈레탈 애니메이션이 없는 기본 도형 몸이라 절차적 회전으로 만들었다. 판정·이동과는 무관하고 메시만 기울인다.
+  - 플레이어(조종 중인 폰)는 하지 않는다(요청: "맞은 적"). 플레이어 몸은 `VisualPivot` 포즈가 따로 있어 겹치지 않게 하려는 이유도 있다.
+- 피격 이펙트: `HitEffectClass`(`BP_HitSpark`)를 몸 표면의 맞은 쪽(중심 - 맞은 방향 x 반지름 x 0.9, 가슴 높이)에서 때린 쪽으로 터뜨린다. 연출 묶음(0.05초) 기준이라 산탄 여러 발은 이펙트 하나다. 적 5종과 플레이어에 지정했다.
+
+### 메시 파티클 `AMeshBurst` (Niagara 대신)
+- 요청은 "나이아가라든 뭐든"이었다. Niagara 대신 InstancedStaticMesh 큐브 파티클로 만들었다. 이유: (1) 이 프로젝트의 다른 이펙트(산탄 폭발, 차징 알갱이)와 같은 방식이고 복셀 아트와 결이 맞는다. (2) 모양이 전부 프로퍼티(개수, 속도, 원뿔, 중력, 감속, 크기, 늘이기, 섬광)라 MCP로 만들고 조정하기 쉽다. Niagara는 MCP로 모듈 그래프를 짜야 해서 다루기 어렵다. (3) 플러그인·모듈 추가가 없다.
+- 위치는 시간 적분(감속 `exp(-Drag·dt)`, 중력). 크기는 시작 → 끝으로 줄며 사라진다. `bAlignToVelocity`면 진행 방향으로 `Stretch`배 늘인다(줄기). 섬광 구는 `FlashTime` 동안 사인 반 주기로 커졌다 작아진다.
+- BP 3개: `BP_HitSpark`(노란 발광 파편 9개 + 섬광), `BP_DashDust`(흙먼지 14개, 수평 원뿔로 뒤로), `BP_DashTrail`(하늘색 가는 줄기 3개, 대시 방향으로 길게). 색 MI: `MI_HitSpark`, `MI_Dust`, `MI_DashStreak`(M_Character 자식).
+
+### 대시 이펙트
+- `Dash()`에서 발밑에 `DashDustClass`를 뒤로, 대시하는 동안 `UpdateDashTrail`(Tick)이 `DashTrailInterval`(0.03초)마다 몸 위치에 `DashTrailClass`를 뒤로 뿌린다.
+
+### 에셋과 용량 (이 라운드)
+- BP 3개 + MI 3개 + 루프음 1개(약 86KB WAV). 합계 수백 KB 미만으로 한도 영향 없음.
+
+## 플레이 피드백: 불타는 탄약, 피격 이펙트 강화, 사망 팝
+
+### 불타는 탄약
+- 드롭: `ATopDownGameMode`가 탄약 드롭(15%)이 나왔을 때 그중 `BurningAmmoChance`(5%)로 `BurningAmmoPickupClass`를 대신 떨어뜨린다. 요청대로 따로 굴리는 확률이 아니라 탄약 드롭 안에서 나뉜다(전체 약 0.7%).
+- 아이템: 새 클래스 없이 `AAmmoPickup::BurningDuration`(> 0이면 불타는 탄약). 줍기 규칙·자석·외곽선이 같고 효과만 다르기 때문이다. 불타는 탄약은 탄창이 가득해도 먹는다.
+  `BP_BurningAmmoPickup`(BP_AmmoPickup 복제): 5초, 탄 메시를 발광 주황(`MI_ShellBurning`, `MI_Ember`)으로, 획득음 `SW_BurningAmmoPickup`, 0.1초마다 불씨(`BP_Embers`: 위로 떠오르는 작은 발광 큐브).
+  불씨는 `APickupBase`에 넣은 범용 `AmbientEffectClass`/`AmbientEffectInterval`로 낸다(다른 아이템에도 쓸 수 있게).
+- 효과: `APlayerCharacter::StartShotgunBurning(Duration)` — 끝 시각을 기록하고 탄창을 채운다(재장전 중이면 즉시 끝). `FireShotgun`은 불타는 동안 탄을 줄이지 않는다. 연사 간격(0.4초)은 그대로라 무한 난사가 아니라 "재장전 없이 계속"이다. 다시 먹으면 남은 시간이 처음부터.
+- 소리: `SW_ShotgunBurnLoop`(4초 루프: 낮게 거른 화염 노이즈 + 쉬익 + 불규칙한 틱틱 46개 + 가끔 장작 튐), 차징 루프음과 같은 방식(`UpdateShotgunBurnSound`, 페이드 인 0.2초/아웃 0.4초).
+- UI(`UShotgunAmmoWidget`): 불타는 동안 탄 뒤에 `FlameImage`(BindWidgetOptional)를 보이고, 링을 재장전 대신 남은 시간 비율 + 노란색(`RingBurningColor`)으로 쓴다. 불꽃은 `M_UIFlame`(UI 도메인, 반투명): UV를 12칸으로 끊은 픽셀 불꽃, 두 사인파로 높이가 일렁이고 아래 노랑 → 위 주황. 위젯 순서 Ring → Flame → Shells라 불꽃이 탄 뒤에 보인다.
+
+### 피격 이펙트 강화
+- "거의 안 보임"의 원인: 파편이 작고(7cm, 9개) 몸 표면 안쪽·가슴 높이에서 터져서 몸 메시와 위에서 내려다보는 카메라 각도에 가려졌다.
+- 수정: 위치를 몸 표면 바로 바깥(반지름 x 1.15), 높이 캡슐 반높이 x 0.4로 올렸다. `BP_HitSpark`: 파편 18개, 12cm, 속도 450~1100, 수명 0.4초, 늘이기 2.6, 섬광 130cm/0.12초. `MI_HitSpark`: 흰노랑 + Glow 12.
+
+### 사망 팝 (한 곳에서 관리)
+- `ATopDownGameMode::HandleEnemyDeath`가 모든 적의 죽음에 `SpawnDeathPop`을 부른다(누가 죽였든). 몸을 숨기고(`SetActorHiddenInGame`) 그 자리에서 `BP_DeathPop`을 터뜨린다. 사망 연출이 GameMode 한 곳에만 있어서 적 종류가 늘어도 이곳과 데이터만 보면 된다.
+- 미리 정한 값: 색은 `UEnemyData::DeathColor`(각 적 몸 MI의 Color를 그대로 옮김), 크기·퍼짐은 `DeathPopScale`(근거리 1, 원거리 0.9, 러너 0.65, 엘리트 1.7, 포격형 1.4). 조각 크기 분포는 `BP_DeathPop`의 `PresetSizes`(16개: 1.8 ~ 0.3)로 고정해 두고, 죽을 때는 방향·위치 난수만 뽑는다.
+- `AMeshBurst` 확장: `SpawnBurst(..., SizeMultiplier, Color)`. 크기와 속도(√배율)를 함께 키우고, 색은 파티클 컴포넌트에 다이내믹 머티리얼 하나를 만들어 `Color`만 바꾼다(조각 수와 상관없이 머티리얼 1개). 조각들은 InstancedStaticMesh 하나라 드로우콜도 1개다.
+- 더 무거운 방법(적 메시를 실제로 쪼개기, 물리 시뮬레이션 조각)보다 이 방식이 싸고 복셀 아트에 맞는다. 조각 생성은 적 하나에 액터 1개 + 인스턴스 16개다.
+
+### 에셋과 용량 (이 라운드)
+- 머티리얼 1(`M_UIFlame`), MI 3, BP 3(`BP_BurningAmmoPickup`, `BP_Embers`, `BP_DeathPop`), 사운드 2(약 200KB WAV). 한도 영향 없음.
+
+## 플레이 피드백: 검 궤적, 대검 소리, 달리기 자세와 검 끌기
+
+- 불타는 탄약 확률 5% → 10% (`BurningAmmoChance`, C++ 기본값과 BP 둘 다).
+
+### 검 궤적 (`APlayerCharacter::SwordTrail`)
+- 플레이어의 InstancedStaticMesh 컴포넌트 하나(월드 좌표, `MI_SwordTrail` 푸른 발광)에 점을 모은다. 프레임마다 액터를 만드는 대신 점 배열을 다시 그려서, 궤적 점이 수백 개여도 드로우콜 1개다.
+- 휘두르는 동안(콤보·회전: 휘두르기 구간, 차징: 내려찍는 0.08초) 매 Tick 지난 프레임 검 자세에서 지금 자세까지 5도 간격으로 보간하고, 칼날의 `SwordTrailInnerFraction`(0.35)~칼끝 구간에 점 6개씩 남긴다. 빠른 휘두르기도 끊기지 않는다.
+- 점은 `SwordTrailLifetime`(0.2초) 동안 크기가 줄며 사라진다(칼끝 14cm, 손잡이 쪽 절반).
+- 칼끝 거리 `SwordTipDistance`: 0이면 시작할 때 검 메시 바운드(+X 끝 x 스케일 + 상대 위치)로 계산한다. 검 모델을 바꿔도 따라간다.
+
+### 대검 소리
+- `SW_Melee`: 낮은 대역 바람이 부풀었다 빠지는 "후웅"(180→900Hz) + 가운데에만 얹힌 가르는 "쉭" + 70Hz 몸통. `SW_SpinSlash`: 같은 구성을 두 겹(한 바퀴).
+
+### 달리기 자세와 검 끌기
+- 기울기: `UpdateRunPose`가 속도(캐릭터 기준 방향, 최고 속도 대비 비율)로 목표를 정하고 `RunLeanInterpSpeed`로 따라간다. `ApplyVisualPose`에서 발을 축으로 `VisualPivot`을 이동 방향으로 기울인다(축 = Up x 방향, 쿼터니언). 기존 샷건 반동 기울기와 곱해서 둘이 같이 적용된다. 최대 `RunLeanAngle`(7도).
+- 검 끌기: 무기가 쉬는 중(휘두르기·복귀·차징·내려찍기·샷건이 아님)이고 속도 비율 0.35 이상이면 `SwordDragAlpha`를 1로 올린다. 검 방향 = 이동 방향 + `SwordDragYawOffset`(150도, 뒤쪽 오른편), 검 각도 = 칼끝이 바닥에 닿는 각(asin(검 축 높이 / 칼끝 거리), 약 -16도). 공격을 시작하면(`StartWeaponSwing`) 즉시 0으로 돌려서, 휘두르는 궤적은 이전과 같이 판정 방향과 맞는다.
+- 불똥: 끌고 있는 동안 `DragSparkInterval`(0.06초)마다 칼끝 바닥 지점에서 `BP_DragSpark`(피격 불꽃 `BP_HitSpark`를 복제해 작게: 5개, 5cm, 섬광 26cm)를 진행 반대쪽 위로 튀긴다.
+
+### 에셋과 용량 (이 라운드)
+- MI 1개, BP 1개, 사운드 2개 교체. 한도 영향 없음.
+
+## 플레이 피드백: 칼끝 궤적, 두 색 불똥, 차징 앞쪽 1.5배
+
+- 불타는 탄약 확률 10% → 20%.
+
+### 칼끝 궤적 (그라데이션)
+- 궤적 점을 칼끝 한 곳에만, 3도 간격으로 남긴다. 크기 = `SwordTrailSize`(30) x (1 - 수명비율)^`SwordTrailShrinkPower`(2), 수명 0.22초. 지금 칼이 있는 쪽 점은 막 태어나 크고, 휘두르기 시작한 쪽은 오래돼 작아서 궤적이 저절로 그라데이션이 된다.
+- 한 프레임 사이에 채워 넣는 점들도 지나간 순서대로 태어난 시각을 나눠 주어(프레임 간격 x 위치 비율만큼 먼저), 프레임 경계에서 크기가 뚝 끊기지 않는다.
+- 바닥의 판정 호(`SlashArc`)는 궤적과 겹쳐 가시성을 떨어뜨려서 `bShowSlashArc`(기본 false)로 끈다. 컴포넌트와 코드는 남겨 두어 다시 켤 수 있다(호의 방향 고정 동작은 그대로).
+- 기존 `SwordTrailInnerFraction`(칼날 구간 샘플)은 없앴다.
+
+### 두 색 불똥
+- `AMeshBurst`에 `AltParticles`(두 번째 InstancedStaticMesh)를 넣었다. 메시가 지정되어 있으면 파티클을 번갈아 나눠 그린다. 인스턴스별 색(PerInstanceCustomData) 대신 컴포넌트를 하나 더 둔 이유: 공용 `M_Character`를 고치지 않고 MI 하나로 색을 정할 수 있다.
+- `BP_HitSpark`, `BP_DragSpark`: 기본 파티클 `MI_HitSpark`(노랑 1, 0.82, 0.15) + 대체 파티클 `MI_HitSparkRed`(주홍 1, 0.2, 0.04), 둘 다 Glow 10.
+
+### 차징 앞쪽 1.5배
+- `ChargedForwardScale`(1.5): 첫 타 길이(`GetChargedFirstLength` = 600 x 0.75 x 1.5 = 675)와 파도의 앞쪽 증가폭(170 x 1.5 = 255)에 곱한다. 좌우(반폭 117, 증가폭 170)는 그대로. 파도 1 = 앞 930 x ±287, 파도 2 = 앞 1185 x ±457.
+- 앞 띠가 옆 띠보다 두꺼워져서 `ShowRectBand`에 `FrontThickness`를 더했다. 머티리얼 파라미터를 늘리지 않으려고 `Dir`의 z 칸(방향은 xy만 씀)에 앞 띠 두께를 넣고, `M_AreaIndicator` Shape 2에서 `frontT = Dir.z`로 읽는다.
+
 ## 자동화 테스트 (`Source/TopDownUEProj/Tests/`)
 - 실행 (에디터를 끈 상태):
   ```
@@ -180,7 +557,7 @@
 | 테스트 | 검증 내용 |
 |---|---|
 | `TopDown.Player.MeleeHalfEllipse` | 앞 420은 맞고 500은 안 맞음, 대각선 (250,220)은 타원 밖, 바로 옆은 짧은 축 안, 뒤쪽은 안 맞음, 쿨다운, 조준 회전 |
-| `TopDown.Player.ShotgunSpread` | 200cm 거리에서 정확히 3발(18) 명중, 부채꼴 밖은 빗나감 |
+| `TopDown.Player.ShotgunSpread` | 200cm 거리에서 정확히 5발(30) 명중, 부채꼴 밖은 빗나감 (투사체 판정 폭 = 캡슐 + 탄 반지름) |
 | `TopDown.Combat.HealthInvincibilityAndDeath` | 무적 0.5초, 회복 상한과 반환값, 무적 0이면 연속 피격, 사망 시 HP 0 고정·충돌 끔·회복 무시 |
 | `TopDown.Player.Dash` | 루트 모션(+X, 0.25초, Override, 속도 곡선), 곡선을 따로 적분한 예상 거리 600±5cm, 곡선이 음수 아님, 출발 직후 빠르고 끝부분 느림, 대시 상태 해제, 쿨다운 |
 | `TopDown.Game.KillCountAndGameOver` | 기본 GameMode/GameState 클래스, 플레이어 처치만 +1, 게임 오버 이후 처치 무시 |
@@ -194,6 +571,33 @@
 | `TopDown.Item.HealthPickup` | 회복량·수명, 가득 차면 안 먹음, 적은 못 주움, 다친 플레이어는 회복·아이템 파괴, 최대 HP 초과 없음, 사망 시 못 주움 |
 | `TopDown.Game.PickupDropOnKill` | 확률 100%면 처치 자리에 드롭, 플레이어 처치가 아니면 없음, 확률 0%면 없음, 게임 오버 뒤 없음 |
 
+| `TopDown.UI.DelayedHealthBar` | 피해 시 빨간 바 유지 → 0.4초 뒤 감소, 앞쪽 바 아래로 내려가지 않음, 회복은 즉시 |
+| `TopDown.UI.DamageNumberPop` | 팝 크기 곡선(0.5 → 1.6 → 1), 최댓값, 불투명도 |
+| `TopDown.UI.DamageNumberColorAndMerge` | 적 피격 노랑, 플레이어 피격 빨강, 같은 순간 두 발은 숫자 하나(합산), 시간이 지나면 새 숫자 |
+| `TopDown.UI.HUDViewModel` | HP·비율 반영과 FieldNotify 알림, 중복 구독 없음, 처치 수, 대시·산탄 쿨타임 반영과 해제 |
+
+| `TopDown.Feedback.HitReactionEnemy` | 플래시·경직·넉백(방향, DamageType 세기, XY만), 같은 순간 여러 발은 데미지는 발마다·연출은 1회, 경직 해제, 새 연출 |
+| `TopDown.Feedback.StaggerCancelsEnemyAttack` | 공격 준비 중 경직 → 대기 상태, 공격 취소, 원래 판정 시각에도 피해 없음 |
+| `TopDown.Feedback.PlayerHitNoStagger` | 플레이어는 플래시·넉백은 받지만 경직 없음, 바로 행동 가능 |
+| `TopDown.Feedback.ShotgunPelletFlight` | 7발 투사체, 수명 = 사거리/속도, 진행 방향을 봄, 전체 40도, 사거리 절반만큼 날아감 |
+| `TopDown.Feedback.ShotgunPelletBlast` | 부채꼴 판정(안·반각 밖·반지름 밖·뒤쪽·몸 걸침), 실제 발사: 앞 적은 탄만(94), 뒤 적은 폭발(96), 옆 적은 무사(100), 폭발 효과 1개와 파편 |
+| `TopDown.Content.EliteCharge` | 멀면 돌진, 경로 예고(직사각형), 방향 고정·포커스 해제, 0.5초 뒤 달림, 슈퍼아머, 닿으면 1회만 데미지, 끝나면 돌진 쿨다운 |
+| `TopDown.Content.EliteSlam` | 가까우면 내려찍기, 원형 예고, 다 차기 전엔 안 맞음, 원 안 데미지·밀어내기·충격 섬광, 원 밖으로 나가면 회피, 경직으로 취소 |
+| `TopDown.Content.RunnerAndSpawnRules` | 러너가 근거리보다 빠르고 약하고 작음, 공격, 무리 3마리 스폰, 엘리트 첫 쿨다운·동시 1마리·사망 후 재스폰 |
+| `TopDown.Content.MeleeCombo` | 1·2타 반타원(뒤 안 맞음), 3타 원형 2배(뒤도 맞음, 원 밖 안 맞음), 3타 뒤 긴 쿨타임, 3타 다음 1타, 쉬면 초기화 |
+| `TopDown.Content.MeleeCharged` | 짧은 클릭 = 1타, 꾹 = 차징 진행도, 차징 중 카메라 줌·알갱이·검을 머리 위로, 첫 타 크기 = 대시 베기 x 0.75, 차징 중 루프음 켜짐·떼면 꺼짐, 첫 타 길이 675(앞쪽 1.5배)·반폭 117, 첫 타는 앞 직사각형만(옆·뒤·800 무사), 파도 1·2는 ㄷ자 띠만(안쪽 무사, 앞과 옆으로 퍼짐, 뒤는 무사, 가장 큰 사각형 밖 무사), 앞으로 밀린 적은 다음 파도에 다시 맞음, 테두리 표시 2개, 부채꼴 폭발 없음, 검이 바닥에 박힘, 방출, DT 넉백 3배·경직 2배와 실제 적용, 줌 복귀, 대시해도 차징 유지 |
+| `TopDown.Content.AmmoPickupAndMagnet` | 탄 2발이면 못 먹음, 1발이면 1발만 채우고 사라짐, 재장전 중 먹으면 즉시 2발, 가득이면 자석 없음·제자리, 받을 수 있으면 끌려와서 먹힘, 회복약 메시·외곽선(같은 메시, 더 큼, M_Outline), HP 가득이면 회복약 못 먹음 |
+| `TopDown.Content.EliteArtillery` | 멈추는 거리 900 이상, 곡사 포탄(포탄 수, 착탄 원 예고 수, 비행 중 무피해, 발밑 착탄 데미지), 스프링클러(여러 줄기, 계속 뿌림, 시간 뒤 끝), 레이저(방향 고정, 직사각형 예고, 선 위 데미지), 패턴 순환 순서 |
+| `TopDown.Content.ShotgunMagazine` | 2발, 발마다 투사체 7개, 반동으로 뒤로 밀림, 연사 간격 안에는 불가, 다 쓰면 5초 재장전·그동안 불가, 재장전 뒤 2발 |
+| `TopDown.Content.HitLeanAndEffects` | 근접에 맞으면 이펙트 1개(파편 있음, 적의 플레이어 쪽 면), 휘청 방향 = 맞은 방향, 곧바로 8도 이상·몸 윗쪽이 뒤로 기움, 중간에 되튕김, 끝나면 0도·원래 자세, 플레이어는 휘청 없음, 대시 시작에 흙먼지 + 바람 줄기, 대시 중 줄기 추가 |
+| `TopDown.Content.BurningAmmoAndDeathPop` | GameMode 탄약 드롭의 일반/불타는 클래스, 가득이면 일반은 못 먹고 불타는 탄약은 먹음, 불타는 중·장작 소리, 5번 쏴도 탄 유지·재장전 없음, 남은 비율 감소, 5초 뒤 끝·소리 끝·다시 탄이 줌, 적 사망 시 그 색의 팝 1개(조각 8개 이상)와 몸 숨김 |
+| `TopDown.Content.SwordTrailAndRunPose` | 처음엔 궤적 없음, 콤보 1타 휘두르는 동안 궤적 점, 끝나면 사라짐, 달리면 몸이 이동 방향으로 기울고 검을 끔·칼끝 각도 아래·칼끝이 바닥 높이·이동 반대쪽, 불똥, 멈추면 몸이 서고 검을 듦 |
+| `TopDown.Content.GroundDecorator` | 잔디·꽃이 깔림, 고정 시드라 다시 만들어도 같은 수, 덤불 울타리·고목 100그루 이상, 모든 층에 메시 지정, 울타리·나무는 아레나 안에 없음, 벽 너머 바닥 포함 모든 장식에 충돌 없음 |
+| `TopDown.Content.WeaponVisuals` | 검·샷건 메시 지정, 몸 메시가 VisualPivot 아래, 평소 40도, 1타 +90→-90, 복귀, 2타 -90 시작, 3타 한 바퀴 후 복귀, 샷건 표시·반동 최대·복귀·숨김 |
+| `TopDown.Content.DashSlash` | 대시 중이 아니면 없음, 대시 중 누르면 즉시, 경로 안/옆/너머 판정, 바닥 섬광, 대시당 1회 |
+| `TopDown.Feedback.AssetsWired` | 사운드·산탄 투사체·폭발 효과·데미지 숫자·카메라 쉐이크·BGM·클릭음 연결, 피격음, BGM 루프 |
+
+- 입력 테스트는 일시정지 매핑(ESC, P → IA_Pause)과 `bTriggerWhenPaused`, 컨트롤러의 `PauseAction`까지 검사한다.
 - 공용 도우미(`FScopedTestWorld` 등)는 `Tests/TopDownTestHelpers.h`에 있다.
 
 - 입력 테스트를 추가한 이유: 처음에 IMC 매핑을 deprecated 배열 `Mappings`에 넣었다. 그래서 런타임 매핑이 0개였고, 플레이 테스트에서 회전 외의 입력이 모두 동작하지 않았다. 다른 테스트들은 행동 함수를 직접 호출하기 때문에 이 문제를 잡지 못했다.

@@ -56,6 +56,10 @@ UE 5.8 C++ 소형 탑다운 게임 (MVP). 상세 기획·설계 결정과 그 �
 - `call_tool`을 호출할 때 `toolset_name`에는 전체 이름(예: `editor_toolset.toolsets.scene.SceneTools`)을 넣는다. `tool_name`에는 접두사 없이 짧은 이름(예: `find_actors`)을 넣는다.
 - MCP로 하는 일: C++ 클래스를 상속한 BP 생성, 레벨에 액터 배치, 프로퍼티 설정, 로그 확인
 - 에셋을 저장하거나 삭제하기 전에는 대상을 먼저 확인한다.
+- 여러 MCP 호출은 `ProgrammaticToolset.execute_tool_script`(샌드박스 Python)로 묶어서 실행한다. 왕복 횟수가 크게 준다.
+- MCP로 배열/구조체 프로퍼티를 바꿀 때 기존 항목을 바꾸면서 크기도 바꾸면 거부된다("insertion points are ambiguous"). 기존 항목은 `get_properties`로 읽은 값 그대로 두고 뒤에 추가한다. 중첩 구조체(폰트, 스타일)는 읽고 → 고치고 → 통째로 쓴다.
+- 메뉴 같은 UI 버튼은 SlateInspector `Snapshot`으로 ref를 찾아 `Click`하면 PIE에서도 동작한다(게임 입력과 달리 UI 이벤트라서).
+- MCP `MaterialInstanceTools.set_parent`는 패키지를 dirty로 표시하지 않아 저장이 건너뛰어진다. MI 부모는 `ObjectTools.set_properties`로 `parent`를 쓰고 저장한다. MCP 편집 뒤에는 `is_dirty`나 파일 수정 시각으로 저장됐는지 확인한다.
 - MCP `list_properties`에는 deprecated 프로퍼티도 함께 나온다. 값을 넣기 전에 엔진 헤더에서 `UE_DEPRECATED`인지 확인한다. 예: IMC는 `mappings`(5.7 deprecated)가 아니라 `defaultKeyMappings.mappings`에 넣어야 런타임에 적용된다.
 
 ## 문서 (`Docs/`, Markdown)
@@ -64,4 +68,5 @@ GDD, 기술 설계서, 시스템별 문서, 소스 레퍼런스, 용량 리포�
 ## 진행 단계
 0. 프로젝트 셋업, MCP, 용량 기준선 측정, CLAUDE.md ✅
 1. C++ 핵심 구조 (HealthComponent, 캐릭터 베이스, GameMode, DamageType) ✅
-2. 플레이어 ✅ → 3. 적 2종과 AI ✅ → 4. 회복 아이템 ✅ → 5. UI ← 다음 → 4. 회복 아이템 → 5. UI → 6. 사운드/이펙트 → 7. 폴리싱/최종 패키징 → 8. 문서 마무리
+2. 플레이어 ✅ → 3. 적 2종과 AI ✅ → 4. 회복 아이템 ✅ → 5. UI ✅ → 6. 사운드/이펙트 ✅ → 7. 폴리싱/최종 패키징 ✅ → 8. 문서 마무리 ✅
+- 남은 일은 사용자 몫이다: UMG 레이아웃 마무리, 플레이 테스트와 손맛 조정, 플레이어 경직·대시 무적 여부 결정.

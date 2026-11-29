@@ -16,6 +16,9 @@ void UHealthComponent::BeginPlay()
 	Super::BeginPlay();
 
 	Health = MaxHealth;
+	// 초기값도 알린다. HUD가 이 컴포넌트의 BeginPlay보다 먼저 구독하면(PIE에서 HUD가 폰보다 먼저 BeginPlay됨)
+	// 구독 시점에 읽은 값이 0이라, 알림이 없으면 첫 피격 전까지 HP가 0으로 보인다.
+	OnHealthChanged.Broadcast(this, Health, MaxHealth, 0.f);
 
 	if (AActor* Owner = GetOwner())
 	{

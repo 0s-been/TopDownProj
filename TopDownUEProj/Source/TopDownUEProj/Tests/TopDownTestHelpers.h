@@ -6,6 +6,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Combat/HealthComponent.h"
+#include "Combat/ShotgunPellet.h"
+#include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -79,6 +81,31 @@ namespace TopDownTests
 			}
 		}
 	};
+
+	/**
+	 * 산탄 투사체를 직접 움직인다. 이 테스트 월드에서는 이동 컴포넌트(CharacterMovement, ProjectileMovement)가
+	 * 첫 프레임 뒤로 Tick하지 않는다(PIE에서는 정상). 그래서 탄을 비행 속도대로 스윕 이동시켜
+	 * 실제와 같은 겹침(Overlap) 이벤트로 판정이 일어나게 한다.
+	 */
+	inline void StepPellets(FScopedTestWorld& TW, float Seconds, float Step = 1.f / 60.f)
+	{
+		for (float Elapsed = 0.f; Elapsed < Seconds; Elapsed += Step)
+		{
+			TArray<AShotgunPellet*> Pellets;
+			for (TActorIterator<AShotgunPellet> It(TW.World); It; ++It)
+			{
+				Pellets.Add(*It);
+			}
+			for (AShotgunPellet* Pellet : Pellets)
+			{
+				if (IsValid(Pellet))
+				{
+					Pellet->AddActorWorldOffset(Pellet->GetFlightVelocity() * Step, true);
+				}
+			}
+			TW.World->Tick(LEVELTICK_All, Step);
+		}
+	}
 
 	inline float GetHealth(const AActor* Actor)
 	{

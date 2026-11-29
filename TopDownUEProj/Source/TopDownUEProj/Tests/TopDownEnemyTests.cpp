@@ -237,6 +237,13 @@ bool FTopDownEnemySpawnTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	// 이 테스트는 "한 번에 한 마리" 기준이다. 무리로 나오는 러너와 쿨다운이 있는 엘리트는 TopDown.Content 테스트에서 따로 본다.
+	{
+		FEnemySpawnEntry Melee;
+		Melee.EnemyClass = StaticLoadClass(AEnemyBase::StaticClass(), nullptr, MeleeEnemyClassPath);
+		GameMode->SetSpawnTable({ Melee });
+	}
+
 	// 바닥이 없으면 스폰하지 않는다 (아레나 밖에 생겨서 떨어지는 것 방지)
 	TestNull(TEXT("바닥이 없으면 스폰하지 않는다"), GameMode->TrySpawnEnemyAround(FVector::ZeroVector));
 

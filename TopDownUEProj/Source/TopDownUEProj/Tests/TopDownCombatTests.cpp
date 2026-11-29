@@ -97,10 +97,12 @@ bool FTopDownShotgunTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// 기본값: 7발, 발당 6, 부채꼴 40도. 200cm 거리에서는 0도와 ±6.67도의 3발이 캡슐(반지름 34)에 맞는다.
-	// 탄 사이 각도 6.67도 → 200cm에서 옆으로 약 23cm, 다음 발(13.3도)은 약 47cm라 빗나간다.
+	// 기본값: 7발, 발당 12, 부채꼴 40도. 탄은 캡슐 앞(x=34)에서 출발하고 맞는 폭은 캡슐 34 + 탄 반지름 10 = 44cm다.
+	// 200cm 대상까지 166cm: 0도, ±6.67도(옆 19cm), ±13.3도(옆 38cm)의 5발이 맞고, ±20도(57cm)는 빗나간다.
+	// 폭발은 직접 맞은 대상을 빼므로 Near에는 탄 데미지만 들어간다.
 	Player->FireShotgun();
-	TestEqual(TEXT("가까운 대상은 3발(6 x 3 = 18)을 맞는다"), GetHealth(Near), 82.f);
+	StepPellets(TW, 0.2f);
+	TestEqual(TEXT("가까운 대상은 5발(12 x 5 = 60)을 맞는다"), GetHealth(Near), 40.f);
 	TestEqual(TEXT("부채꼴 밖 대상은 맞지 않는다"), GetHealth(Outside), 100.f);
 	return true;
 }
@@ -276,6 +278,9 @@ bool FTopDownInputMappingTest::RunTest(const FString& Parameters)
 		{ EKeys::LeftMouseButton.GetFName(), TEXT("IA_MeleeAttack") },
 		{ EKeys::RightMouseButton.GetFName(), TEXT("IA_Shotgun") },
 		{ EKeys::LeftShift.GetFName(), TEXT("IA_Dash") },
+		// 일시정지: ESC는 패키지 게임용, P는 PIE용 (PIE에서는 ESC가 플레이를 끝낸다)
+		{ EKeys::Escape.GetFName(), TEXT("IA_Pause") },
+		{ EKeys::P.GetFName(), TEXT("IA_Pause") },
 	};
 
 	const TArray<FEnhancedActionKeyMapping>& Mappings = IMC->GetMappings();
@@ -297,12 +302,16 @@ bool FTopDownInputMappingTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("IA_Move는 Axis2D"), Move->Action && Move->Action->ValueType == EInputActionValueType::Axis2D);
 	}
 
+	// 일시정지 액션은 일시정지 중에도 동작해야 다시 눌러 풀 수 있다
+	const FEnhancedActionKeyMapping* PauseMapping = Mappings.FindByPredicate([](const FEnhancedActionKeyMapping& M) { return M.Key == EKeys::P; });
+	TestTrue(TEXT("IA_Pause는 일시정지 중에도 동작 (bTriggerWhenPaused)"), PauseMapping && PauseMapping->Action && PauseMapping->Action->bTriggerWhenPaused);
+
 	// 컨트롤러 BP가 입력 에셋을 모두 참조하는지 (protected 프로퍼티라 리플렉션으로 읽는다)
 	UClass* ControllerClass = StaticLoadClass(UObject::StaticClass(), nullptr, TEXT("/Game/Game/BP_TopDownPlayerController.BP_TopDownPlayerController_C"));
 	if (TestNotNull(TEXT("컨트롤러 BP 로드"), ControllerClass))
 	{
 		const UObject* CDO = ControllerClass->GetDefaultObject();
-		for (const TCHAR* PropName : { TEXT("DefaultMappingContext"), TEXT("MoveAction"), TEXT("MeleeAttackAction"), TEXT("ShotgunAction"), TEXT("DashAction") })
+		for (const TCHAR* PropName : { TEXT("DefaultMappingContext"), TEXT("MoveAction"), TEXT("MeleeAttackAction"), TEXT("ShotgunAction"), TEXT("DashAction"), TEXT("PauseAction") })
 		{
 			const FObjectPropertyBase* Prop = FindFProperty<FObjectPropertyBase>(ControllerClass, PropName);
 			const UObject* Value = Prop ? Prop->GetObjectPropertyValue_InContainer(CDO) : nullptr;

@@ -37,10 +37,27 @@ EEnemyAIState AEnemyAIController::TickBehavior()
 		return State;
 	}
 
-	// 항상 대상을 바라본다. 실제 회전은 CharacterMovement가 RotationRate 속도로 따라간다.
-	SetFocus(Target);
+	// 경직 중: 준비 중이던 공격을 끊고, 움직이지도 돌지도 않는다.
+	if (Enemy->IsStaggered())
+	{
+		Enemy->CancelAttack();
+		ClearFocus(EAIFocusPriority::Gameplay);
+		State = EEnemyAIState::Idle;
+		return State;
+	}
 
-	// 준비 중인 공격이 있으면 판정 시각을 확인한다. 공격 중에는 움직이지 않는다.
+	// 대상을 바라본다. 실제 회전은 CharacterMovement가 RotationRate 속도로 따라간다.
+	// 엘리트의 돌진은 방향이 고정이라, 기를 모으고 달리는 동안에는 돌지 않는다.
+	if (Enemy->ShouldFaceTarget())
+	{
+		SetFocus(Target);
+	}
+	else
+	{
+		ClearFocus(EAIFocusPriority::Gameplay);
+	}
+
+	// 준비 중인 공격이 있으면 판정 시각을 확인한다(돌진 중이면 돌진을 진행한다). 공격 중에는 걷지 않는다.
 	Enemy->UpdateAttack();
 	if (Enemy->IsAttacking())
 	{
@@ -48,14 +65,17 @@ EEnemyAIState AEnemyAIController::TickBehavior()
 		return State;
 	}
 
-	const FVector ToTarget = (Target->GetActorLocation() - Enemy->GetActorLocation()) * FVector(1.f, 1.f, 0.f);
-	if (ToTarget.Size() <= Enemy->GetAttackRange())
+	// 쓸 수 있는 공격이 있으면 시작한다. 어떤 공격을 쓸지(거리, 패턴별 쿨다운)는 적이 고른다.
+	if (Enemy->TryStartAttack(Target))
 	{
-		// 사거리 안: 멈춘다. 쿨다운이 끝났으면 공격을 시작한다.
-		if (Enemy->CanStartAttack())
-		{
-			Enemy->StartAttack(Target);
-		}
+		State = EEnemyAIState::Attack;
+		return State;
+	}
+
+	const FVector ToTarget = (Target->GetActorLocation() - Enemy->GetActorLocation()) * FVector(1.f, 1.f, 0.f);
+	if (ToTarget.Size() <= Enemy->GetStopDistance())
+	{
+		// 충분히 가까움: 멈춰서 쿨다운이 끝나기를 기다린다.
 		State = EEnemyAIState::Attack;
 		return State;
 	}
