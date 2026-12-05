@@ -175,10 +175,16 @@ void AMainMenuPlayerController::UpdateCamera()
 
 void AMainMenuPlayerController::StartGame()
 {
-	UGameplayStatics::OpenLevel(this, GameLevelName);
+	UE_LOG(LogTopDown, Log, TEXT("메인 메뉴: 시작 → %s"), *GameLevelName.ToString());
+	// 짧은 이름("L_Arena")으로 열면, 메뉴 배경으로 불러온 같은 맵의 사본(/Game/Maps/L_Arena_LevelInstance_N)이
+	// 메모리에 있어서 그쪽으로 해석돼 이동에 실패했다. 전체 경로로 연다.
+	const FString Name = GameLevelName.ToString();
+	const FString Path = Name.StartsWith(TEXT("/")) ? Name : FString::Printf(TEXT("/Game/Maps/%s"), *Name);
+	UGameplayStatics::OpenLevel(this, FName(*Path));
 }
 
 void AMainMenuPlayerController::QuitToDesktop()
 {
+	UE_LOG(LogTopDown, Log, TEXT("메인 메뉴: 종료"));
 	UKismetSystemLibrary::QuitGame(this, this, EQuitPreference::Quit, false);
 }
